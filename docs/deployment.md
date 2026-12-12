@@ -1,20 +1,14 @@
-# Releases and updates
-
-## Publish
-
-In GitHub Actions, select **Release** and run it on the default branch. The first tag is `v1.0.0`. Later runs use the selected patch, minor or major increment.
-
-The workflow builds Linux AMD64 and ARM64 archives and signs their provenance with GitHub artifact attestations. The repository needs access to GitHub-hosted runners for both architectures and artifact attestations. Restrict who can change the default branch, release workflow and version tags.
+# Deployment
 
 ## Requirements
 
-Use Linux AMD64 or ARM64 with systemd, glibc, the C++ runtime and unprivileged user namespaces. Playback needs FFmpeg with libopus, `bwrap`, `prlimit` and `unshare` in `/usr/bin`.
+Linux AMD64 or ARM64, systemd, glibc, C++ runtime, unprivileged user namespaces and `/usr/bin/{ffmpeg,bwrap,prlimit,unshare}`. FFmpeg needs libopus.
 
 Source builds also need Go 1.27, CGO, a C compiler, Make, pkg-config, curl, unzip, cmp and sha256sum.
 
 ## Download
 
-Use a recent GitHub CLI and sign in with `gh auth login`. In an empty directory, set the trusted repository, published tag and architecture (`amd64` or `arm64`). Run this in Bash. Continue only if verification succeeds.
+Run `gh auth login` as the bot user. In an empty directory, set your trusted repository, tag and architecture (`amd64` or `arm64`).
 
 ```bash
 (
@@ -35,27 +29,18 @@ Use a recent GitHub CLI and sign in with `gh auth login`. In an empty directory,
 
 ## Install
 
-For migration, follow the [README](../README.md#migrate-from-typescript). If the old bot ran in a container, point `--legacy` at a directory containing its actual `.env` and `runtime/db/`, including any SQLite journal files.
-
-For a fresh install, create a private `.env` using [the example](../.env.example). Set `DISCORD_TOKEN` and, for search and autoplay, `YOUTUBE_TOKEN`. Skip the migration command and follow the service steps in the README. Add `--scope GUILD_ID` to the install command to limit registration to one server.
-
-Invite the bot with the `bot` and `applications.commands` scopes. Enable Message Content for Markov. Allow messages, embeds, attachments, history, voice connection and speaking.
-
-The service restarts 15 seconds after a crash. Its files live under `~/.local/share/ahonbotto-dx/`. Edit `state/.env` there and run `systemctl --user restart ahonbotto.service` to apply changes. Back up `state/` with the service stopped. Keep the checkout's copy of your credentials private.
+After verification succeeds, follow the [migration steps](../README.md#migrate-from-typescript). For a fresh install, create a private [`.env`](../.env.example) with `DISCORD_TOKEN` and optional `YOUTUBE_TOKEN`, then start at step 4.
 
 ## Update
 
-Install a recent GitHub CLI with `gh attestation verify`. Run `gh auth login` as the bot user and ensure the user service can access those credentials without prompting. Check the trusted `Repo` in `~/.local/share/ahonbotto-dx/settings.json`.
-
-To check for a release and install it now, run
+Keep `gh` authenticated for the service user. Choose manual or daily updates.
 
 ```sh
 ctl="$HOME/.local/share/ahonbotto-dx/current/bin/ahonctl"
-"$ctl" update
+"$ctl" update       # Install now
+"$ctl" auto-update  # Enable daily checks
 ```
 
-Use `"$ctl" auto-update` to enable daily checks. Disable them with `systemctl --user disable --now ahonbotto-update.timer`.
+## Publish
 
-A local build accepts the latest stable release on its first update. Later updates require a newer stable version. The updater checks the archive against the trusted workflow, default branch and tagged commit, then runs offline checks. It stops the bot briefly to save `backup/sqlite.db` and switch builds.
-
-If startup or registration fails, the updater attempts to restore the old build. It preserves the live database. Discord may retain partial command changes. After an interrupted switch, run `"$ctl" update` again to recover. Check logs with `journalctl --user -u ahonbotto.service -u ahonbotto-update.service`.
+Run **Actions → Release** on the default branch. Tags start at `v1.0.0`, then follow your patch, minor or major selection.

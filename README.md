@@ -1,6 +1,6 @@
 # Ahonbotto DX
 
-A fully vibe-coded Go rewrite of a hand-crafted TypeScript Discord bot. It keeps the original SQLite database and replaces `!` commands with slash commands. Voice playback supports YouTube and bundled clips.
+A fully vibe-coded Go rewrite of a hand-crafted [TypeScript Discord bot](https://github.com/skiptirengu/ahonbotto). It keeps the original SQLite database and replaces `!` commands with slash commands. Voice playback supports YouTube and bundled clips.
 
 ## Migrate from TypeScript
 
