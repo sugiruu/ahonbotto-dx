@@ -9,6 +9,7 @@ require (
 	github.com/disgoorg/godave/libdave v0.3.1-0.20261121145628-b817bbd1f6ca
 	github.com/disgoorg/snowflake/v2 v2.0.3
 	github.com/kkdai/youtube/v2 v2.10.8
+	golang.org/x/sys v0.49.0
 	gorm.io/driver/sqlite v1.6.0
 	gorm.io/gorm v1.31.2
 )
@@ -28,6 +29,5 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.54 // indirect
 	github.com/sasha-s/go-csync v0.0.0-20240107134140-fcbab37b09ad // indirect
 	golang.org/x/crypto v0.48.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
