@@ -1,0 +1,184 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Stable version increment (first release is v1.0.0)
+        type: choice
+        options: [patch, minor, major]
+        required: true
+        default: patch
+
+concurrency:
+  group: ahonbotto-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - name: Require the exact default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # Expression equality is case-insensitive. Require the exact ref too.
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Increment the highest stable tag
+        id: next
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          tag=$(git tag --list | go run ./cmd/releasebuild "$BUMP")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install native check dependencies
+        run: |
+          [[ "$(go env GOOS)-$(go env GOARCH)" == "linux-$ARCH" ]]
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils bubblewrap ffmpeg pkg-config unzip
+      - name: Run formatting, tests, race detector, vet and offline checks
+        run: |
+          if unshare --user --map-current-user --net true; then
+            make verify
+          else
+            # Ubuntu may restrict user namespaces. Scope the exception to
+            # the check process tree, with no executable attachment or sysctl.
+            profile=$(mktemp)
+            cat > "$profile" <<'PROFILE'
+          abi <abi/4.0>,
+          profile ahonbotto-checks flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            sudo apparmor_parser -a "$profile"
+            trap 'sudo apparmor_parser -R "$profile"' EXIT
+            aa-exec -p ahonbotto-checks -- make verify
+          fi
+      - name: Package only regular files from the allowlist
+        run: |
+          stage=$(mktemp -d)
+          install -Dm755 -t "$stage/bin" bin/ahonbotto bin/ahonctl
+          install -Dm644 .deps/lib/libdave.so "$stage/.deps/lib/libdave.so"
+          case "$ARCH" in
+            amd64) machine='Advanced Micro Devices X86-64' ;;
+            arm64) machine='AArch64' ;;
+            *) exit 1 ;;
+          esac
+          for elf in bin/ahonbotto bin/ahonctl .deps/lib/libdave.so; do
+            LC_ALL=C readelf -h "$stage/$elf" | grep -E "Machine:[[:space:]]+$machine$"
+          done
+          install -m644 LICENSE "$stage/LICENSE"
+          printf '%s\n' "$VERSION" > "$stage/VERSION"
+          unzip -q .deps/dave.zip 'licenses/*' -d "$stage"
+          files=(bin/ahonbotto bin/ahonctl .deps/lib/libdave.so VERSION LICENSE
+                 licenses/{boringssl,libdave,mlspp,nlohmann-json})
+          for file in "${files[@]}"; do
+            [[ -f "$stage/$file" && ! -L "$stage/$file" ]]
+          done
+          tar --format=ustar --blocking-factor=1 --no-recursion --owner=0 --group=0 \
+            -czf "ahonbotto-$VERSION-linux-$ARCH.tar.gz" -C "$stage" "${files[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ahonbotto-${{ env.VERSION }}-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-*
+          merge-multiple: true
+      - name: Attest linux-amd64
+        id: amd64
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ahonbotto-${{ env.VERSION }}-linux-amd64.tar.gz
+          create-storage-record: false
+      - name: Attest linux-arm64
+        id: arm64
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ahonbotto-${{ env.VERSION }}-linux-arm64.tar.gz
+          create-storage-record: false
+      - name: Verify provenance, create lightweight tag and publish both builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AMD64_BUNDLE: ${{ steps.amd64.outputs.bundle-path }}
+          ARM64_BUNDLE: ${{ steps.arm64.outputs.bundle-path }}
+        run: |
+          assets=()
+          for arch in amd64 arm64; do
+            archive="ahonbotto-$VERSION-linux-$arch.tar.gz"
+            bundle="${arch^^}_BUNDLE"
+            jq -ce . "${!bundle}" > "$archive.jsonl"
+            verify=(gh attestation verify "$archive"
+                    --repo "$GITHUB_REPOSITORY" --deny-self-hosted-runners
+                    --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+                    --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA")
+            "${verify[@]}" --bundle "$archive.jsonl"
+            # Allow GitHub's attestation index to catch up before publication.
+            for delay in 0 5 15 30; do
+              sleep "$delay"
+              if "${verify[@]}"; then break; fi
+              if [[ "$delay" == 30 ]]; then exit 1; fi
+            done
+            assets+=("$archive" "$archive.jsonl")
+          done
+          # With assets, gh uploads to a draft before publishing and creating
+          # the lightweight tag. Refuse to adopt a tag created during the build.
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION")
+          jq -e --arg ref "refs/tags/$VERSION" 'all(.[]; .ref != $ref)' <<< "$refs"
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$VERSION" --generate-notes --latest "${assets[@]}"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" |
+            jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha'

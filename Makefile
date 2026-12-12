@@ -2,15 +2,46 @@ DEPS := $(CURDIR)/.deps
 export GOMODCACHE := $(DEPS)/mod
 export GOCACHE := $(DEPS)/build
 export PKG_CONFIG_PATH := $(DEPS)
-DAVE := https://github.com/discord/libdave/releases/download/v1.3.0/cpp/libdave-Linux-X64-boringssl.zip
-SHA := 096e2b4cb64f4c9a5551b954ff717a89db7c5fe94e901860c339dd98d6f2c15d
+# Both ZIPs contain identical headers. Only replace a cached ZIP or library
+# when it matches the verified v1.3.0 artifact for the other architecture.
+MACHINE := $(shell /usr/bin/uname -m)
+ARM64_SHA := 024bb556da335c884471256bcb30e4871e19b0a63aaaf9eec9898f83d8e5f81c
+X64_SHA := 096e2b4cb64f4c9a5551b954ff717a89db7c5fe94e901860c339dd98d6f2c15d
+ifeq ($(MACHINE),aarch64)
+DAVE_ARCH := ARM64
+SHA := $(ARM64_SHA)
+OTHER_SHA := $(X64_SHA)
+OTHER_LIB_SHA := 3e44c3e5126a667b3c16cd4ca382054ea277b30eff9e54cf1158dca9b7fc10e2
+else ifeq ($(MACHINE),x86_64)
+DAVE_ARCH := X64
+SHA := $(X64_SHA)
+OTHER_SHA := $(ARM64_SHA)
+OTHER_LIB_SHA := 9051370e90c0f6ba9cbdb4d55c43ff2a37fe7138e552043bebde0238490e48bc
+else
+$(error Unsupported native architecture $(MACHINE))
+endif
+DAVE := https://github.com/discord/libdave/releases/download/v1.3.0/cpp/libdave-Linux-$(DAVE_ARCH)-boringssl.zip
 
-.PHONY: build test race vet check deps verify-assets verify-native
+LEGACY ?= ../ahonbotto
+SUPERVISOR ?= forever
+REPO ?=
+SCOPE ?= global
+# Preserve literal dollars in caller-supplied paths and arguments.
+override LEGACY := $(value LEGACY)
+override SUPERVISOR := $(value SUPERVISOR)
+override REPO := $(value REPO)
+override SCOPE := $(value SCOPE)
+export LEGACY SUPERVISOR REPO SCOPE
+
+.PHONY: migrate build test race vet check deps verify-assets verify-native
 build: deps
 	go build -trimpath -ldflags '-r $$ORIGIN/../.deps/lib' -o bin/ahonbotto ./cmd/ahonbotto
+	go build -trimpath -ldflags '-r $$ORIGIN/../.deps/lib' -o bin/ahonctl ./cmd/ahonctl
 
-# Check parents first, including on cache hits. The order-only prerequisite
-# keeps validation from forcing a new download on every invocation.
+migrate: build
+	./bin/ahonctl migrate --legacy "$$LEGACY" --supervisor "$$SUPERVISOR" --repo "$$REPO" --scope "$$SCOPE"
+
+# Check parents first, including on cache hits.
 .PHONY: prepare-build-dirs
 prepare-build-dirs:
 	@set -eu; umask 077; \
@@ -18,14 +49,20 @@ prepare-build-dirs:
 		test ! -L "$$dir" || { echo "Unsafe directory: $$dir" >&2; exit 1; }; \
 		mkdir -p "$$dir"; chmod 700 "$$dir"; \
 	done; \
-	for file in .deps/dave.zip .deps/dave.pc bin/ahonbotto; do \
+	for file in .deps/dave.zip .deps/dave.pc .deps/lib/libdave.so bin/ahonbotto bin/ahonctl; do \
 		if test -L "$$file" || { test -e "$$file" && ! test -f "$$file"; }; then \
 			echo "Unsafe file: $$file" >&2; exit 1; \
 		fi; \
 	done
 
-.deps/dave.zip: | prepare-build-dirs
-	@set -eu; tmp=$$(mktemp "$@.XXXXXX"); \
+.PHONY: .deps/dave.zip
+.deps/dave.zip: prepare-build-dirs
+	@set -eu; \
+	if test -f "$@"; then \
+		if echo '$(SHA)  $@' | sha256sum --status -c -; then exit 0; fi; \
+		echo '$(OTHER_SHA)  $@' | sha256sum -c -; \
+	fi; \
+	tmp=$$(mktemp "$@.XXXXXX"); \
 	trap 'rm -f -- "$$tmp"' EXIT; \
 	curl --fail --location --retry 3 -o "$$tmp" "$(DAVE)"; \
 	printf '%s  %s\n' '$(SHA)' "$$tmp" | sha256sum -c -; \
@@ -37,6 +74,11 @@ verify-assets:
 # Recheck both the archive and the actual inputs used by CGO on every build.
 verify-native: .deps/dave.zip
 	echo '$(SHA)  $<' | sha256sum -c -
+	@set -eu; lib=.deps/lib/libdave.so; \
+	if test -f "$$lib" && echo "$(OTHER_LIB_SHA)  $$lib" | sha256sum --status -c -; then \
+		tmp=$$(mktemp "$$lib.XXXXXX"); trap 'rm -f -- "$$tmp"' EXIT; \
+		unzip -p $< lib/libdave.so > "$$tmp"; mv -T "$$tmp" "$$lib"; \
+	fi
 	@set -eu; files=$$(unzip -Z1 $< 'include/dave/*' 'lib/libdave.so'); for file in $$files; do \
 		dest=".deps/$$file"; test ! -L "$$dest"; \
 		if ! test -e "$$dest"; then unzip -qn $< "$$file" -d .deps; fi; \
