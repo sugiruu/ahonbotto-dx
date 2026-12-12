@@ -4,7 +4,7 @@ This is a **fully vibe-coded** migration of a previously hand-crafted TypeScript
 
 ## Build and test
 
-Use Linux x86-64 with Go 1.27, CGO, a C compiler, the C++ runtime, Make, pkg-config, curl, unzip, cmp and sha256sum.
+Use Linux AMD64 or ARM64 with Go 1.27, CGO, a C compiler, the C++ runtime, Make, pkg-config, curl, unzip, cmp and sha256sum.
 
 Playback needs glibc, unprivileged user namespaces and `ffmpeg` with libopus, `bwrap`, `prlimit` and `unshare` in `/usr/bin`. The bot tests the sandbox before connecting to Discord.
 
@@ -15,18 +15,33 @@ make verify
 
 Make verifies Go modules, bundled media and Discord's libdave before building. Keep `.deps/lib/libdave.so` alongside the project. Tests and `bin/ahonbotto check` run without Discord or credentials.
 
-## Run
+## Migrate from TypeScript
 
-1. Copy `.env.example` to `.env`. Set `DISCORD_TOKEN` and, for search and autoplay, `YOUTUBE_TOKEN`.
-2. Stop the old bot, back up its database and copy `runtime/db/sqlite.db` to the same path here. GORM uses the existing tables and adds one index. Skip this step for a fresh database.
-3. Invite the bot with the `bot` and `applications.commands` scopes. Enable Message Content for Markov. Allow messages, embeds, attachments, history, voice connection and speaking.
-
-Replace `GUILD_ID` with a server ID or `global`. Register once, then start the bot.
+Stop the old bot and keep it stopped. Back up its files. From a clean Go checkout, before creating `.env`, run
 
 ```sh
-bin/ahonbotto register GUILD_ID
-bin/ahonbotto run
+make migrate
 ```
+
+This copies supported settings and the SQLite database from `../ahonbotto` into `.env` and `runtime/db/sqlite.db`. Use `make migrate LEGACY=/path/to/old` for another location. It leaves the original files and services alone and refuses to overwrite existing data. After success you can remove the old checkout. Keep the backup until you verify the new installation.
+
+## Run
+
+For a fresh install, copy `.env.example` to `.env`. Set `DISCORD_TOKEN` and, for search and autoplay, `YOUTUBE_TOKEN`.
+
+Invite the bot with the `bot` and `applications.commands` scopes. Enable Message Content for Markov. Allow messages, embeds, attachments, history, voice connection and speaking.
+
+As the bot user, enable startup at boot and install the systemd service. Installation starts the bot and registers commands globally. Add `SCOPE=GUILD_ID` to limit registration to one server.
+
+```sh
+loginctl enable-linger "$USER"
+make install
+systemctl --user status ahonbotto.service
+```
+
+[Signed releases and optional daily updates](docs/deployment.md)
+
+To run manually instead, use `make build`, `bin/ahonbotto register GUILD_ID` and `bin/ahonbotto run`.
 
 Use `/help` for commands. Search and playback replies are private. Controls follow the bot when it moves voice channels. Disconnecting the bot clears the queue.
 
