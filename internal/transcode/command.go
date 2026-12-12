@@ -21,6 +21,9 @@ func Command(ctx context.Context, gain int) *exec.Cmd {
 		"-i", "pipe:0", "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
 		"-af", fmt.Sprintf("volume=%d", gain), "-ar", "48000", "-ac", "2",
 		"-c:a", "libopus", "-b:a", "96k", "-frame_duration", "20",
+		// Avoid the random Ogg serial. With no /dev/urandom, older ARM64
+		// FFmpeg builds can trap while reading the CPU cycle counter.
+		"-fflags", "+bitexact", "-serial_offset", "1",
 		"-f", "opus", "-page_duration", "20000", "pipe:1")
 }
 

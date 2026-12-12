@@ -2,7 +2,9 @@ package transcode
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"slices"
@@ -10,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ahonbotto-dx/resources"
 )
 
 func TestSandbox(t *testing.T) {
@@ -127,5 +131,24 @@ func TestCancelSandboxTree(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("descendant retained stdout or wrapper failed to exit")
+	}
+}
+
+func TestSandboxedOggSerial(t *testing.T) {
+	clip, err := resources.FS.ReadFile("audio/jeff.webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := Command(t.Context(), 1)
+	cmd.Stdin = bytes.NewReader(clip)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) < 27 || string(out[:4]) != "OggS" {
+		t.Fatal("missing Ogg page header")
+	}
+	if serial := binary.LittleEndian.Uint32(out[14:18]); serial != 1 {
+		t.Fatalf("expected deterministic first stream serial 1, got %d", serial)
 	}
 }
