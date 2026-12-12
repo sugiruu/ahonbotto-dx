@@ -28,7 +28,7 @@ func TestValidRepo(t *testing.T) {
 const fakeGH = `#!/bin/sh
 set -eu
 case "$*" in
- "api repos/org/bot") echo '{"full_name":"org/bot","private":false,"default_branch":"stable"}';;
+ "api repos/org/bot") printf '{"full_name":"org/bot","private":%s,"default_branch":"stable"}' "$PRIVATE";;
  "api repos/org/bot/releases/latest") printf '{"tag_name":"%s","draft":false,"prerelease":%s,"assets":[{"name":"ahonbotto-v1.10.0-linux-%s.tar.gz","id":42}]}' "$TAG" "$PRE" "$ARCH";;
  "api repos/org/bot/git/ref/tags/v1.10.0") printf '{"ref":"%s","object":{"type":"%s","sha":"%s"}}' "$REF" "$KIND" "$SHA";;
  "api repos/org/bot/releases/assets/42 -H Accept: application/octet-stream") /bin/cat "$FIXTURE";;
@@ -61,6 +61,7 @@ func setup(t *testing.T) string {
 	t.Setenv("SHA", "0123456789012345678901234567890123456789")
 	t.Setenv("VERIFY", "0")
 	t.Setenv("PRE", "false")
+	t.Setenv("PRIVATE", "false")
 	return filepath.Join(dir, "dest")
 }
 
@@ -98,6 +99,9 @@ func TestFetch(t *testing.T) {
 	for _, current := range []string{"local", "v1.9.99", "v1.10.0", "v2.0.0"} {
 		t.Run(current, func(t *testing.T) {
 			dest := setup(t)
+			if current == "local" {
+				t.Setenv("PRIVATE", "true")
+			}
 			want := ""
 			if current == "local" || current == "v1.9.99" {
 				want = "v1.10.0"

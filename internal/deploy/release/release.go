@@ -54,15 +54,14 @@ func Fetch(ctx context.Context, repo, current, dest string) (version string, err
 	}
 	base := "repos/" + repo
 	var project struct {
-		Name    string `json:"full_name"`
-		Private *bool
-		Branch  string `json:"default_branch"`
+		Name   string `json:"full_name"`
+		Branch string `json:"default_branch"`
 	}
 	if err := metadata(ctx, base, &project); err != nil {
 		return "", err
 	}
-	if !strings.EqualFold(project.Name, repo) || project.Private == nil || *project.Private || project.Branch == "" {
-		return "", errors.New("expected public repository with default branch")
+	if !strings.EqualFold(project.Name, repo) || project.Branch == "" {
+		return "", errors.New("expected matching repository with default branch")
 	}
 	var latest struct {
 		Tag               string `json:"tag_name"`
