@@ -1,0 +1,8 @@
+[Unit]
+Description=Update Ahonbotto
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/ahonbotto-dx/state
+ExecStart=%h/.local/share/ahonbotto-dx/current/bin/ahonctl update
+UMask=0077

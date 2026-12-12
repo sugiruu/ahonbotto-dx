@@ -1,0 +1,15 @@
+[Unit]
+Description=Ahonbotto Discord bot
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+WorkingDirectory=%h/.local/share/ahonbotto-dx/state
+ExecStart=%h/.local/share/ahonbotto-dx/current/bin/ahonbotto run
+Restart=on-failure
+RestartSec=15s
+UMask=0077
+# Bubblewrap needs namespace creation and access to netlink for loopback setup.
+
+[Install]
+WantedBy=default.target
