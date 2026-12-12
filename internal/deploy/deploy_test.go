@@ -66,10 +66,6 @@ func fixture(t *testing.T) (*Manager, *units, Options) {
 		u.calls = append(u.calls, args...)
 		return nil
 	}
-	m.stop = func(context.Context, string, string) (func(context.Context) error, error) {
-		u.calls = append(u.calls, "legacy-stop")
-		return func(context.Context) error { u.calls = append(u.calls, "legacy-start"); return nil }, nil
-	}
 	m.fetch = func(_ context.Context, repo, current, dest string) (string, error) {
 		if repo != "owner/bot" || current != "local" {
 			t.Fatalf("unexpected origin %q %q", repo, current)
@@ -79,13 +75,13 @@ func fixture(t *testing.T) (*Manager, *units, Options) {
 		}
 		return "v1.2.3", os.WriteFile(filepath.Join(dest, "VERSION"), []byte("v1.2.3"), 0600)
 	}
-	return m, u, Options{Bundle: src, Legacy: old, Supervisor: "forever", Scope: "42", Repo: "owner/bot"}
+	return m, u, Options{Bundle: src, Source: old, Scope: "42", Repo: "owner/bot"}
 }
 
-func TestMigrationAndUpdate(t *testing.T) {
+func TestInstallAndUpdate(t *testing.T) {
 	m, u, o := fixture(t)
 	must(t, m.Install(t.Context(), o))
-	if !reflect.DeepEqual(u.calls, []string{"check", "legacy-stop", "install", "start", "register", "42"}) {
+	if !reflect.DeepEqual(u.calls, []string{"check", "install", "start", "register", "42"}) {
 		t.Fatal(u.calls)
 	}
 	if err := m.Install(t.Context(), o); err == nil {
@@ -103,13 +99,13 @@ func TestMigrationAndUpdate(t *testing.T) {
 	}
 }
 
-func TestFailedInstallRestoresPreviousSupervisor(t *testing.T) {
+func TestFailedInstallCanRetry(t *testing.T) {
 	m, u, o := fixture(t)
 	u.fail = true
 	if err := m.Install(t.Context(), o); err == nil {
 		t.Fatal("expected startup failure")
 	}
-	if !reflect.DeepEqual(u.calls, []string{"check", "legacy-stop", "install", "start", "uninstall", "legacy-start"}) {
+	if !reflect.DeepEqual(u.calls, []string{"check", "install", "start", "uninstall"}) {
 		t.Fatal(u.calls)
 	}
 	must(t, m.Install(t.Context(), o))
@@ -157,7 +153,7 @@ func TestFailedRegistrationPreservesNewData(t *testing.T) {
 	}
 	matches, err := filepath.Glob(filepath.Join(filepath.Dir(m.root), "ahonbotto-recovery-*", "state/new-write"))
 	must(t, err)
-	if len(matches) != 1 || u.calls[len(u.calls)-1] != "legacy-start" {
+	if len(matches) != 1 || u.calls[len(u.calls)-1] != "uninstall" {
 		t.Fatalf("lost state after registration failure: %v %v", matches, u.calls)
 	}
 }

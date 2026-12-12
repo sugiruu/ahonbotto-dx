@@ -23,23 +23,25 @@ endif
 DAVE := https://github.com/discord/libdave/releases/download/v1.3.0/cpp/libdave-Linux-$(DAVE_ARCH)-boringssl.zip
 
 LEGACY ?= ../ahonbotto
-SUPERVISOR ?= forever
 REPO ?=
 SCOPE ?= global
 # Preserve literal dollars in caller-supplied paths and arguments.
 override LEGACY := $(value LEGACY)
-override SUPERVISOR := $(value SUPERVISOR)
 override REPO := $(value REPO)
 override SCOPE := $(value SCOPE)
-export LEGACY SUPERVISOR REPO SCOPE
+export LEGACY REPO SCOPE
 
-.PHONY: migrate build test race vet check deps verify-assets verify-native
+.PHONY: migrate install build test race vet check deps verify-assets verify-native
 build: deps
 	go build -trimpath -ldflags '-r $$ORIGIN/../.deps/lib' -o bin/ahonbotto ./cmd/ahonbotto
 	go build -trimpath -ldflags '-r $$ORIGIN/../.deps/lib' -o bin/ahonctl ./cmd/ahonctl
 
-migrate: build
-	./bin/ahonctl migrate --legacy "$$LEGACY" --supervisor "$$SUPERVISOR" --repo "$$REPO" --scope "$$SCOPE"
+migrate: prepare-build-dirs
+	go build -trimpath -o bin/ahonctl ./cmd/ahonctl
+	./bin/ahonctl migrate --legacy "$$LEGACY"
+
+install: build
+	./bin/ahonctl install --repo "$$REPO" --scope "$$SCOPE"
 
 # Check parents first, including on cache hits.
 .PHONY: prepare-build-dirs

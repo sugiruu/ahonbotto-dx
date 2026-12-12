@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"strings"
 
-	"ahonbotto-dx/internal/deploy/migrate"
 	"ahonbotto-dx/internal/deploy/release"
 	"ahonbotto-dx/internal/deploy/service"
 	"golang.org/x/sys/unix"
@@ -35,7 +34,6 @@ type Manager struct {
 	units   supervisor
 	refresh func(context.Context, string) error
 	run     func(context.Context, string, string, ...string) error
-	stop    func(context.Context, string, string) (func(context.Context) error, error)
 	fetch   func(context.Context, string, string, string) (string, error)
 }
 
@@ -45,7 +43,7 @@ func New() (*Manager, error) {
 	if err != nil || !filepath.IsAbs(home) {
 		return nil, errors.New("absolute home directory required")
 	}
-	return &Manager{root: filepath.Join(home, ".local/share/ahonbotto-dx"), units: service.Manager{}, refresh: refreshUnits, run: runBot, stop: migrate.Stop, fetch: release.Fetch}, nil
+	return &Manager{root: filepath.Join(home, ".local/share/ahonbotto-dx"), units: service.Manager{}, refresh: refreshUnits, run: runBot, fetch: release.Fetch}, nil
 }
 
 func (m *Manager) path(name string) string { return filepath.Join(m.root, name) }

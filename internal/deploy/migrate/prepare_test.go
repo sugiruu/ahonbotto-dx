@@ -185,3 +185,26 @@ func TestWALResetAndCorruption(t *testing.T) {
 		})
 	}
 }
+
+func TestPublishRequiresDatabaseBeforeSettings(t *testing.T) {
+	t.Chdir(t.TempDir())
+	check(t, os.MkdirAll("stage/runtime/db", 0700))
+	check(t, os.MkdirAll("runtime/db", 0700))
+	check(t, os.WriteFile("stage/.env", []byte("new"), 0600))
+	if err := publish("stage"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	} else if path, ok := errors.AsType[*os.LinkError](err); !ok || path.New != storage.DefaultPath {
+		t.Fatalf("expected database as first link, got %v", err)
+	}
+	if _, err := os.Stat(".env"); !os.IsNotExist(err) {
+		t.Fatal("published credentials without data")
+	}
+	check(t, os.WriteFile(filepath.Join("stage", storage.DefaultPath), nil, 0600))
+	check(t, os.WriteFile(".env", []byte("existing"), 0600))
+	if err := publish("stage"); !errors.Is(err, os.ErrExist) || read(t, ".env") != "existing" {
+		t.Fatalf("expected settings conflict, got %v", err)
+	}
+	if _, err := os.Stat(storage.DefaultPath); !os.IsNotExist(err) {
+		t.Fatal("database was not rolled back")
+	}
+}

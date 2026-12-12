@@ -8,18 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
-	"ahonbotto-dx/internal/deploy/container"
 	"ahonbotto-dx/internal/deploy/migrate"
 	"ahonbotto-dx/internal/deploy/release"
+	"ahonbotto-dx/internal/storage"
 )
 
-// Options selects either a legacy project with its supervisor or a new
-// installation using a configuration file. Bundle points to a trusted build.
+// Options identifies the trusted build and directory holding .env and any existing SQLite database.
 type Options struct {
-	Bundle, Legacy, Supervisor, Env, Repo, Scope string
+	Bundle, Source, Repo, Scope string
 }
 
 type settings struct{ Repo, Scope string }
@@ -29,14 +27,13 @@ func validScope(scope string) bool {
 	return scope == "global" || err == nil && id > 0 && strconv.FormatUint(id, 10) == scope
 }
 
-// Install checks the bundle before stopping the legacy bot. If cutover fails,
-// stop the new service before restoring the old supervisor.
+// Install starts a new service from a private copy of the provided state.
 func (m *Manager) Install(ctx context.Context, o Options) (err error) {
 	if !validScope(o.Scope) || o.Repo != "" && !release.ValidRepo(o.Repo) {
 		return errors.New("invalid scope or GitHub repository")
 	}
-	if (o.Legacy == "") == (o.Env == "") || !filepath.IsAbs(o.Bundle) {
-		return errors.New("specify a bundle and exactly one legacy project or environment file")
+	if o.Source == "" || !filepath.IsAbs(o.Bundle) {
+		return errors.New("specify a bundle and settings directory")
 	}
 	if err = m.units.Check(ctx); err != nil {
 		return err
@@ -60,7 +57,6 @@ func (m *Manager) Install(ctx context.Context, o Options) (err error) {
 	app := filepath.Join(slot, "app")
 	state := m.path("state")
 	installed := false
-	var restore func(context.Context) error
 	defer func() {
 		if err == nil {
 			return
@@ -69,12 +65,9 @@ func (m *Manager) Install(ctx context.Context, o Options) (err error) {
 		defer cancel()
 		if installed {
 			if failure := m.units.Uninstall(recovery); failure != nil {
-				err = errors.Join(err, fmt.Errorf("check both services before restarting the legacy bot: %w", failure))
+				err = errors.Join(err, fmt.Errorf("check the service before retrying installation: %w", failure))
 				return
 			}
-		}
-		if restore != nil {
-			err = errors.Join(err, restore(recovery))
 		}
 		if installed {
 			saved, saveErr := os.MkdirTemp(filepath.Dir(m.root), "ahonbotto-recovery-")
@@ -97,35 +90,21 @@ func (m *Manager) Install(ctx context.Context, o Options) (err error) {
 	if err = m.run(ctx, app, slot, "check"); err != nil {
 		return err
 	}
-	if o.Legacy != "" {
-		src, e := filepath.Abs(o.Legacy)
-		if e != nil {
-			return e
-		}
-		if name, ok := strings.CutPrefix(o.Supervisor, "docker:"); ok {
-			temp := filepath.Join(slot, "legacy")
-			restore, err = container.Snapshot(ctx, src, name, temp)
-			if err != nil {
-				return err
-			}
-			defer os.RemoveAll(temp)
-			src = temp
-		} else {
-			restore, err = m.stop(ctx, src, o.Supervisor)
-			if err != nil {
-				return err
-			}
-		}
-		if err = migrate.Prepare(ctx, src, state); err != nil {
-			return fmt.Errorf("copy legacy state: %w", err)
-		}
-	} else {
+	source, err := filepath.Abs(o.Source)
+	if err != nil {
+		return err
+	}
+	if _, e := os.Lstat(filepath.Join(source, storage.DefaultPath)); errors.Is(e, os.ErrNotExist) {
 		if err = os.Mkdir(state, 0700); err != nil {
 			return err
 		}
-		if err = migrate.Environment(o.Env, filepath.Join(state, ".env")); err != nil {
+		if err = migrate.Environment(filepath.Join(source, ".env"), filepath.Join(state, ".env")); err != nil {
 			return err
 		}
+	} else if e != nil {
+		return e
+	} else if err = migrate.Prepare(ctx, source, state); err != nil {
+		return fmt.Errorf("copy installation data: %w", err)
 	}
 	data, err := json.Marshal(settings{o.Repo, o.Scope})
 	if err != nil {

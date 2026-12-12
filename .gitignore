@@ -3,3 +3,5 @@ bin/
 runtime/
 .env*
 !.env.example
+
+.migration-*/
