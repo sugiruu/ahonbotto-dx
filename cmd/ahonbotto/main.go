@@ -69,7 +69,7 @@ func execute(ctx context.Context, args []string) error {
 	default:
 		return errors.New(usage)
 	}
-	cfg, err := config.Load(".env")
+	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
@@ -88,4 +88,13 @@ func execute(ctx context.Context, args []string) error {
 	}
 	fmt.Println("Registered slash commands for", args[1])
 	return nil
+}
+
+// Managed instances and command registration share the staged credentials,
+// even if the user's systemd manager inherited unrelated shell settings.
+func loadConfig() (config.Config, error) {
+	if os.Getenv("AHONBOTTO_MANAGED") == "1" {
+		return config.LoadFile(".env")
+	}
+	return config.Load(".env")
 }

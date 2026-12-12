@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -51,5 +52,18 @@ func TestWorkersShutdown(t *testing.T) {
 	w.wait()
 	if count == 0 || n.Load() != count {
 		t.Fatal(count, n.Load())
+	}
+}
+
+func TestManagedConfiguration(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("DISCORD_TOKEN", "other")
+	t.Setenv("AHONBOTTO_MANAGED", "1")
+	if err := os.WriteFile(".env", []byte("DISCORD_TOKEN=managed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig()
+	if err != nil || cfg.Token != "managed" {
+		t.Fatal("unexpected service credential")
 	}
 }
