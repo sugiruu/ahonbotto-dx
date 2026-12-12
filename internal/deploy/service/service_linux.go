@@ -4,6 +4,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
 	"errors"
 	"fmt"
@@ -87,16 +88,13 @@ func (Manager) Install(ctx context.Context) error {
 		src := filepath.Join(owned, name)
 		data, err := units.ReadFile(name)
 		if err == nil {
-			err = os.WriteFile(src, data, 0644)
+			err = writeUnit(src, data)
 		}
 		if err == nil {
 			err = os.Link(src, filepath.Join(dir, name))
 		}
 		if err != nil {
-			removeErr := os.Remove(src)
-			if errors.Is(removeErr, os.ErrNotExist) {
-				removeErr = nil
-			}
+			removeErr := removeRecord(src)
 			return errors.Join(err, removeErr, removeUnits(dir, nil))
 		}
 	}
@@ -122,6 +120,11 @@ func (Manager) Install(ctx context.Context) error {
 		}
 	}
 	return errors.Join(err, removeUnits(dir, disable), control(rollback, "daemon-reload"))
+}
+
+// Active returns an error unless the bot is active.
+func (Manager) Active(ctx context.Context) error {
+	return control(ctx, "is-active", "--quiet", bot)
 }
 
 // Start waits for the bot's readiness notification.
@@ -172,7 +175,7 @@ func removeUnits(dir string, beforeRemove func(string) error) error {
 		}
 		current, err := os.Lstat(dst)
 		if errors.Is(err, os.ErrNotExist) {
-			if err = os.Remove(src); err != nil {
+			if err = removeRecord(src); err != nil {
 				return err
 			}
 			continue
@@ -180,11 +183,11 @@ func removeUnits(dir string, beforeRemove func(string) error) error {
 		if err != nil {
 			return err
 		}
-		data, err := units.ReadFile(name)
+		sum, err := os.ReadFile(src + ".sha256")
 		if err != nil {
 			return err
 		}
-		if !current.Mode().IsRegular() || !os.SameFile(original, current) || !matches(dst, data) {
+		if !current.Mode().IsRegular() || !os.SameFile(original, current) || !matches(dst, sum) {
 			problems = append(problems, fmt.Errorf("preserved changed unit %s", dst))
 			continue
 		}
@@ -194,8 +197,7 @@ func removeUnits(dir string, beforeRemove func(string) error) error {
 				continue
 			}
 			// systemctl may block while stopping a process.
-			current, err = os.Lstat(dst)
-			if err != nil || !os.SameFile(original, current) || !matches(dst, data) {
+			if !unchanged(dst, original, sum) {
 				problems = append(problems, fmt.Errorf("unit changed during rollback: %s", dst))
 				continue
 			}
@@ -203,7 +205,7 @@ func removeUnits(dir string, beforeRemove func(string) error) error {
 		if err = os.Remove(dst); err != nil {
 			return err
 		}
-		if err = os.Remove(src); err != nil {
+		if err = removeRecord(src); err != nil {
 			return err
 		}
 	}
@@ -215,7 +217,28 @@ func removeUnits(dir string, beforeRemove func(string) error) error {
 	return errors.Join(problems...)
 }
 
-func matches(path string, data []byte) bool {
+func checksum(data []byte) []byte {
+	return fmt.Appendf(nil, "%x", sha256.Sum256(data))
+}
+
+func matches(path string, sum []byte) bool {
 	actual, err := os.ReadFile(path)
-	return err == nil && bytes.Equal(actual, data)
+	return err == nil && bytes.Equal(checksum(actual), sum)
+}
+
+func writeUnit(src string, data []byte) error {
+	if err := os.WriteFile(src, data, 0644); err != nil {
+		return err
+	}
+	return os.WriteFile(src+".sha256", checksum(data), 0600)
+}
+
+func removeRecord(src string) error {
+	if err := os.Remove(src); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(src + ".sha256"); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
