@@ -8,6 +8,7 @@ import (
 )
 
 func TestExplicitMode(t *testing.T) {
+	t.Setenv("NOTIFY_SOCKET", "")
 	t.Chdir(t.TempDir())
 	t.Setenv("DISCORD_TOKEN", "")
 	for _, args := range [][]string{nil, {"register"}, {"register", "0"}, {"register", "-1"}, {"register", "01"}, {"register", "global", "bad"}, {"check", "run"}, {"unknown"}, {"run", "now"}} {
@@ -23,6 +24,7 @@ func TestExplicitMode(t *testing.T) {
 }
 
 func TestOffline(t *testing.T) {
+	t.Setenv("NOTIFY_SOCKET", "")
 	t.Chdir(t.TempDir())
 	t.Setenv("DISCORD_TOKEN", "")
 	if err := execute(t.Context(), []string{"check"}); err != nil {

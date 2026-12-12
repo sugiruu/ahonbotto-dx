@@ -6,21 +6,34 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
 
-const (
-	ffmpeg = "/usr/bin/ffmpeg"
-	loader = "/lib64/ld-linux-x86-64.so.2"
-)
+const ffmpeg = "/usr/bin/ffmpeg"
+
+func linuxLoader(arch string) string {
+	switch arch {
+	case "amd64":
+		return "/lib64/ld-linux-x86-64.so.2"
+	case "arm64":
+		return "/lib/ld-linux-aarch64.so.1"
+	default:
+		return ""
+	}
+}
 
 var ffmpegLibraries = sync.OnceValues(func() ([]string, error) { return libraryMounts(ffmpeg) })
 
 // libraryMounts asks the system loader to list the dependencies of a fixed
 // system executable. No media or bot configuration enters this process.
 func libraryMounts(binary string) ([]string, error) {
+	loader := linuxLoader(runtime.GOARCH)
+	if loader == "" {
+		return nil, fmt.Errorf("unsupported architecture %s", runtime.GOARCH)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, loader, "--list", binary)

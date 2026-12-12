@@ -43,6 +43,7 @@ func startupClient(open func(context.Context) error) *bot.Client {
 }
 
 func TestStartupRestoresBeforeFirstEvent(t *testing.T) {
+	t.Setenv("NOTIFY_SOCKET", "")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	dir := t.TempDir()
@@ -98,6 +99,7 @@ func TestStartupRestoresBeforeFirstEvent(t *testing.T) {
 }
 
 func TestGatewayStartupErrors(t *testing.T) {
+	t.Setenv("NOTIFY_SOCKET", "")
 	for _, cause := range []error{nil, context.Canceled, errDisconnected} {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		client := startupClient(func(context.Context) error {

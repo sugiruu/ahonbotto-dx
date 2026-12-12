@@ -25,3 +25,11 @@ func TestOnlyIndividualFilesMounted(t *testing.T) {
 		t.Fatalf("missing loader or executable")
 	}
 }
+
+func TestLinuxLoaders(t *testing.T) {
+	for arch, want := range map[string]string{"amd64": "/lib64/ld-linux-x86-64.so.2", "arm64": "/lib/ld-linux-aarch64.so.1", "other": ""} {
+		if got := linuxLoader(arch); got != want {
+			t.Fatalf("%s: %q", arch, got)
+		}
+	}
+}

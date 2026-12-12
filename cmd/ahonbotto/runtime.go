@@ -88,18 +88,18 @@ func serve(ctx context.Context, cfg config.Config, client *bot.Client) error {
 		bot.NewListenerFunc(h.VoiceState),
 		bot.NewListenerFunc(jobs.interactions(h.Interaction)),
 		bot.NewListenerFunc(jobs.inbox(learning)))
-	if err := client.OpenGateway(ctx); err != nil {
+	if err := startGateway(ctx, client); err != nil {
 		if errors.Is(context.Cause(ctx), errDisconnected) {
 			return errDisconnected
 		}
 		if ctx.Err() != nil {
 			return nil
 		}
-		return errors.New("gateway connection failed, check token and enabled intents")
+		return err
 	}
 	jobs.launch("Markov backfill", learning.Backfill)
 	jobs.launch("cache maintenance", library.RunCleanup)
-	slog.Info("gateway connected")
+	slog.Info("gateway ready")
 	<-ctx.Done()
 	if errors.Is(context.Cause(ctx), errDisconnected) {
 		return errDisconnected
