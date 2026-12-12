@@ -6,11 +6,40 @@ In GitHub Actions, select **Release** and run it on the default branch. The firs
 
 The workflow builds Linux AMD64 and ARM64 archives and signs their provenance with GitHub artifact attestations. The repository needs access to GitHub-hosted runners for both architectures and artifact attestations. Restrict who can change the default branch, release workflow and version tags.
 
+## Requirements
+
+Use Linux AMD64 or ARM64 with systemd, glibc, the C++ runtime and unprivileged user namespaces. Playback needs FFmpeg with libopus, `bwrap`, `prlimit` and `unshare` in `/usr/bin`.
+
+Source builds also need Go 1.27, CGO, a C compiler, Make, pkg-config, curl, unzip, cmp and sha256sum.
+
+## Download
+
+Use a recent GitHub CLI and sign in with `gh auth login`. In an empty directory, set the trusted repository, published tag and architecture (`amd64` or `arm64`). Run this in Bash. Continue only if verification succeeds.
+
+```bash
+(
+  set -eu
+  repo=OWNER/REPO
+  tag=v1.0.0
+  arch=amd64
+  file="ahonbotto-$tag-linux-$arch.tar.gz"
+  branch=$(gh api "repos/$repo" --jq .default_branch)
+  commit=$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)
+  gh release download "$tag" --repo "$repo" --pattern "$file"
+  gh attestation verify "$file" --repo "$repo" --deny-self-hosted-runners \
+    --signer-workflow "$repo/.github/workflows/release.yml" \
+    --source-ref "refs/heads/$branch" --source-digest "$commit"
+  tar -xzf "$file"
+)
+```
+
 ## Install
 
-Follow the [README](../README.md) as an unprivileged user with a systemd user session. If the old bot ran in a container, point `LEGACY` at a directory containing its actual `.env` and `runtime/db/`, including any SQLite journal files.
+For migration, follow the [README](../README.md#migrate-from-typescript). If the old bot ran in a container, point `--legacy` at a directory containing its actual `.env` and `runtime/db/`, including any SQLite journal files.
 
-By default the installer uses the checkout's GitHub origin for updates. To choose the trusted source explicitly, use `make install REPO=OWNER/REPO`.
+For a fresh install, create a private `.env` using [the example](../.env.example). Set `DISCORD_TOKEN` and, for search and autoplay, `YOUTUBE_TOKEN`. Skip the migration command and follow the service steps in the README. Add `--scope GUILD_ID` to the install command to limit registration to one server.
+
+Invite the bot with the `bot` and `applications.commands` scopes. Enable Message Content for Markov. Allow messages, embeds, attachments, history, voice connection and speaking.
 
 The service restarts 15 seconds after a crash. Its files live under `~/.local/share/ahonbotto-dx/`. Edit `state/.env` there and run `systemctl --user restart ahonbotto.service` to apply changes. Back up `state/` with the service stopped. Keep the checkout's copy of your credentials private.
 
