@@ -8,12 +8,14 @@ Source builds also need Go 1.27, CGO, a C compiler, Make, pkg-config, curl, unzi
 
 ## Download
 
-Run `gh auth login` as the bot user. In an empty directory, set your trusted repository, tag and architecture (`amd64` or `arm64`).
+For this public repo, use a fine-grained GitHub token with **Public repositories (read-only)**. In an empty directory, set the tag and architecture (`amd64` or `arm64`).
 
 ```bash
 (
   set -eu
-  repo=OWNER/REPO
+  read -rs -p "GitHub token: " GH_TOKEN
+  export GH_TOKEN
+  repo=sugiruu/ahonbotto-dx
   tag=v1.0.0
   arch=amd64
   file="ahonbotto-$tag-linux-$arch.tar.gz"
@@ -33,12 +35,16 @@ After verification succeeds, follow the [migration steps](../README.md#migrate-f
 
 ## Update
 
-Keep `gh` authenticated for the service user. Choose manual or daily updates.
+For unattended updates, save `GH_TOKEN=...` in `~/.config/ahonbotto-update.env` (mode `0600`). Run `systemctl --user edit ahonbotto-update.service` and add
+
+```ini
+[Service]
+EnvironmentFile=%h/.config/ahonbotto-update.env
+```
 
 ```sh
-ctl="$HOME/.local/share/ahonbotto-dx/current/bin/ahonctl"
-"$ctl" update       # Install now
-"$ctl" auto-update  # Enable daily checks
+systemctl --user start ahonbotto-update.service  # Update now
+~/.local/share/ahonbotto-dx/current/bin/ahonctl auto-update  # Daily
 ```
 
 ## Publish
