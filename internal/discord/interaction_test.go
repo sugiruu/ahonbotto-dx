@@ -53,7 +53,7 @@ func (r *interactionREST) UpdateInteractionResponse(app snowflake.ID, token stri
 		r.t.Fatalf("unsafe allowed mentions: %+v", a)
 	}
 	r.reply = &m
-	return nil, r.editErr
+	return &d.Message{ID: 99}, r.editErr
 }
 
 type interactionCache struct {
@@ -95,7 +95,7 @@ func interactionEvent(t *testing.T, id, scope, data string) (*events.Application
 	}
 	if cmd, ok := e.Data.(d.SlashCommandInteractionData); ok {
 		switch cmd.CommandName() {
-		case "search", "playing", "pause", "autoplay", "stop", "next", "queue", "select", "yee", "yeexp", "jeff", "seinfeld", "ayaya":
+		case "play", "player", "search", "playing", "pause", "autoplay", "stop", "next", "queue", "select", "yee", "yeexp", "jeff", "seinfeld", "ayaya":
 			api.private = true
 		}
 	}
@@ -216,8 +216,8 @@ func TestInteractionInvalidCommand(t *testing.T) {
 		{"bad snowflake", `{"type":1,"name":"avatar","options":[{"type":6,"name":"user","value":"abc"}]}`},
 		{"zero target", `{"type":1,"name":"avatar","options":[{"type":6,"name":"user","value":"0"}],"resolved":{"users":{"0":{"id":"0"}}}}`},
 		{"unresolved", `{"type":1,"name":"avatar","options":[{"type":6,"name":"user","value":"15"}]}`},
-		{"string count", `{"type":1,"name":"queue","options":[{"type":3,"name":"video","value":"abcdefghijk"},{"type":3,"name":"times","value":"2"}]}`},
-		{"string boolean", `{"type":1,"name":"queue","options":[{"type":3,"name":"video","value":"abcdefghijk"},{"type":3,"name":"autoplay","value":"true"}]}`},
+		{"string count", `{"type":1,"name":"play","options":[{"type":3,"name":"query","value":"abcdefghijk"},{"type":3,"name":"times","value":"2"}]}`},
+		{"string boolean", `{"type":1,"name":"play","options":[{"type":3,"name":"query","value":"abcdefghijk"},{"type":3,"name":"autoplay","value":"true"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, api, caches := interactionEvent(t, "22", interactionGuild, tc.data)
@@ -255,14 +255,15 @@ func TestInteractionErrors(t *testing.T) {
 		api.content("Duplos! (22)")
 	})
 	t.Run("command and edit", func(t *testing.T) {
-		e, api, _ := interactionEvent(t, "22", interactionGuild, `{"type":1,"name":"search","options":[{"type":3,"name":"query","value":"test"}]}`)
+		e, api, caches := interactionEvent(t, "22", interactionGuild, `{"type":1,"name":"play","options":[{"type":3,"name":"query","value":"test"}]}`)
+		caches.voice = new(snowflake.ID(42))
 		api.editErr = failure
 		h := newRouteFixture(t).Handler
 		err := h.Interaction(t.Context(), e)
 		if !errors.Is(err, errRouteProvider) || !errors.Is(err, failure) {
 			t.Fatalf("expected both failures, got %v", err)
 		}
-		api.content("Não foi possível concluir o comando. Tente novamente.")
+		api.content(searchFailure)
 	})
 }
 
@@ -287,88 +288,80 @@ func TestInteractionOutsideVoice(t *testing.T) {
 
 func TestInteractionVoiceChangeDuringResolution(t *testing.T) {
 	original, other := snowflake.ID(42), snowflake.ID(43)
-	for _, command := range []struct{ name, data string }{
-		{"queue", `{"type":1,"name":"queue","options":[{"type":3,"name":"video","value":"aaaaaaaaaaa"}]}`},
-		{"select", `{"type":1,"name":"select","options":[{"type":4,"name":"number","value":1}]}`},
+	const data = `{"type":1,"name":"play","options":[{"type":3,"name":"query","value":"aaaaaaaaaaa"}]}`
+	for _, tc := range []struct {
+		name    string
+		channel *snowflake.ID
+	}{
+		{"left", nil},
+		{"switched", &other},
+		{"stayed", &original},
 	} {
-		for _, tc := range []struct {
-			name    string
-			channel *snowflake.ID
-		}{
-			{"left", nil},
-			{"switched", &other},
-			{"stayed", &original},
-		} {
-			t.Run(command.name+"/"+tc.name, func(t *testing.T) {
-				f := newRouteFixture(t)
-				videos := blockedRouteVideos{started: make(chan struct{}), release: make(chan struct{})}
-				f.Media = media.New(videos, f.store, t.TempDir(), 0, 0)
-				if command.name == "select" {
-					if _, err := f.Media.Search(t.Context(), "11", "13", "music"); err != nil {
-						t.Fatal(err)
-					}
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRouteFixture(t)
+			videos := blockedRouteVideos{started: make(chan struct{}), release: make(chan struct{})}
+			f.Media = media.New(videos, f.store, t.TempDir(), 0, 0)
+			e, api, caches := interactionEvent(t, "22", interactionGuild, data)
+			caches.voice = &original
+			go func() {
+				select {
+				case <-videos.started:
+					caches.voice = tc.channel
+					close(videos.release)
+				case <-t.Context().Done():
 				}
-				e, api, caches := interactionEvent(t, "22", interactionGuild, command.data)
-				caches.voice = &original
-				go func() {
-					select {
-					case <-videos.started:
-						caches.voice = tc.channel
-						close(videos.release)
-					case <-t.Context().Done():
-					}
-				}()
-				if err := f.Interaction(t.Context(), e); err != nil {
-					t.Fatal(err)
+			}()
+			if err := f.Interaction(t.Context(), e); err != nil {
+				t.Fatal(err)
+			}
+			s := f.Player.Playing("11")
+			if tc.channel == &original {
+				api.content("Na fila · First × 1")
+				if s.Channel != "42" || s.Current == nil || s.Current.ID != "aaaaaaaaaaa" {
+					t.Fatalf("expected playback in original channel: %+v", s)
 				}
-				s := f.Player.Playing("11")
-				if tc.channel == &original {
-					api.content("Na fila · First × 1")
-					if s.Channel != "42" || s.Current == nil || s.Current.ID != "aaaaaaaaaaa" {
-						t.Fatalf("expected playback in original channel: %+v", s)
-					}
-					return
-				}
-				if s.Channel != "" || s.Current != nil || s.Queued != 0 {
-					t.Errorf("voice change started playback: %+v", s)
-				}
-				api.content(joinVoice)
-			})
-		}
+				return
+			}
+			if s.Channel != "" || s.Current != nil || s.Queued != 0 {
+				t.Errorf("voice change started playback: %+v", s)
+			}
+			api.content(joinVoice)
+		})
 	}
 }
 
 func TestInteractionPrivatePlayback(t *testing.T) {
 	f := newRouteFixture(t)
-	r := routeRequest("queue", "42", map[string]any{"video": "aaaaaaaaaaa"})
+	r := routeRequest("play", "42", map[string]any{"query": "aaaaaaaaaaa"})
 	r.guild = "11"
 	f.run(t, r)
-	e, api, caches := interactionEvent(t, "22", interactionGuild, `{"type":1,"name":"playing"}`)
+	e, api, caches := interactionEvent(t, "22", interactionGuild, `{"type":1,"name":"player"}`)
 	voice := snowflake.ID(42)
 	caches.voice = &voice
 	caches.botVoice = &voice
 	if err := f.Interaction(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
-	if got := api.embed(); got.Title != "▶ First" {
+	if got := api.embed(); !strings.Contains(got.Title, "First") || api.reply.Components == nil {
 		t.Fatal(got)
 	}
 }
 
 func TestPrivateSearch(t *testing.T) {
 	f := newRouteFixture(t)
-	e, api, _ := interactionEvent(t, "22", interactionGuild, `{"type":1,"name":"search","options":[{"type":3,"name":"query","value":"music"}]}`)
+	e, api, caches := interactionEvent(t, "22", interactionGuild, `{"type":1,"name":"play","options":[{"type":3,"name":"query","value":"music"}]}`)
+	caches.voice = new(snowflake.ID(42))
 	if err := f.Interaction(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(api.embed().Description, "First") {
+	if api.reply.Components == nil || len(*api.reply.Components) == 0 {
 		t.Fatal("missing search results")
 	}
 }
 
 func TestVoiceAuthorizationRequiresCurrentBotState(t *testing.T) {
 	f := newRouteFixture(t)
-	r := routeRequest("queue", "42", map[string]any{"video": "aaaaaaaaaaa"})
+	r := routeRequest("play", "42", map[string]any{"query": "aaaaaaaaaaa"})
 	r.guild = "11"
 	f.run(t, r)
 	for _, botVoice := range []*snowflake.ID{nil, new(snowflake.ID(43))} {
@@ -382,5 +375,20 @@ func TestVoiceAuthorizationRequiresCurrentBotState(t *testing.T) {
 		if f.Player.Playing("11").Channel != "42" {
 			t.Fatal("stale control applied")
 		}
+	}
+}
+
+func TestCachedPlaybackCommands(t *testing.T) {
+	for _, tc := range []struct{ data, want string }{
+		{`{"type":1,"name":"search"}`, playHint},
+		{`{"type":1,"name":"select"}`, playHint},
+		{`{"type":1,"name":"queue","options":[{"type":3,"name":"video","value":"aaaaaaaaaaa"}]}`, playHint},
+		{`{"type":1,"name":"playing"}`, "Use /player para ver e controlar a reprodução."},
+	} {
+		e, api, _ := interactionEvent(t, "22", interactionGuild, tc.data)
+		if err := new(Handler).Interaction(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+		api.content(tc.want)
 	}
 }

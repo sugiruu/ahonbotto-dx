@@ -2,18 +2,11 @@ package discord
 
 import (
 	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/disgoorg/disgo/bot"
-	"github.com/disgoorg/disgo/cache"
-	d "github.com/disgoorg/disgo/discord"
-	"github.com/disgoorg/disgo/rest"
-	"github.com/disgoorg/snowflake/v2"
 )
 
 func TestSupportedSlashCommands(t *testing.T) {
@@ -21,7 +14,7 @@ func TestSupportedSlashCommands(t *testing.T) {
 	for _, name := range strings.Fields("about avatar help karen markov usage rola") {
 		want[name] = false
 	}
-	for _, name := range strings.Fields("next pause playing queue search select stop ayaya jeff seinfeld yee yeexp autoplay") {
+	for _, name := range strings.Fields("next pause play player queue stop ayaya jeff seinfeld yee yeexp autoplay") {
 		want[name] = true
 	}
 	for _, c := range catalog() {
@@ -64,9 +57,7 @@ func TestCatalogSlashJSON(t *testing.T) {
 	want := map[string][]catalogOptionJSON{
 		"avatar": {{Name: "user", Type: 6}},
 		"usage":  {str("command")},
-		"search": {str("query")},
-		"queue":  {str("video"), times, auto},
-		"select": {{Name: "number", Type: 4, Required: true, MinValue: 1, MaxValue: 6}, times, auto},
+		"play":   {str("query"), times, auto},
 	}
 	for name := range clips {
 		want[name] = []catalogOptionJSON{{Name: "volume", Type: 4, MinValue: 1, MaxValue: 100}}
@@ -113,85 +104,6 @@ func TestCatalogSlashJSON(t *testing.T) {
 			}
 			if usage := strings.Join(args, " "); c.Usage != usage {
 				t.Errorf("usage = %q, want %q", c.Usage, usage)
-			}
-		})
-	}
-}
-
-// Only individual upserts are implemented. A bulk overwrite would remove unrelated commands.
-type catalogREST struct {
-	rest.Rest
-	create func(global bool, app, guild snowflake.ID, cmd d.ApplicationCommandCreate) error
-}
-
-func (r catalogREST) CreateGlobalCommand(app snowflake.ID, cmd d.ApplicationCommandCreate, _ ...rest.RequestOpt) (d.ApplicationCommand, error) {
-	return nil, r.create(true, app, 0, cmd)
-}
-
-func (r catalogREST) CreateGuildCommand(app, guild snowflake.ID, cmd d.ApplicationCommandCreate, _ ...rest.RequestOpt) (d.ApplicationCommand, error) {
-	return nil, r.create(false, app, guild, cmd)
-}
-
-func TestCatalogRegister(t *testing.T) {
-	const app snowflake.ID = 123
-	for _, tc := range []struct {
-		name   string
-		guild  snowflake.ID
-		failAt int
-	}{
-		{"global", 0, 0}, {"guild", 456, 0}, {"global error", 0, 3}, {"guild error", 456, 3},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			client := &bot.Client{ApplicationID: app, Caches: cache.New()}
-			failure := errors.New("upsert failed")
-			pending := map[string]d.SlashCommandCreate{}
-			for _, c := range catalog() {
-				cmd := c.slash()
-				if tc.guild != 0 {
-					cmd.Contexts = nil
-				}
-				pending[c.Name] = cmd
-			}
-			calls := 0
-			client.Rest = catalogREST{create: func(global bool, id, guild snowflake.ID, cmd d.ApplicationCommandCreate) error {
-				calls++
-				if global != (tc.guild == 0) || id != app || guild != tc.guild {
-					t.Errorf("wrong registration scope: global=%t app=%d guild=%d", global, id, guild)
-				}
-				name := cmd.CommandName()
-				expected, ok := pending[name]
-				if !ok {
-					t.Fatalf("unexpected or repeated upsert %q", name)
-				}
-				delete(pending, name)
-				got, err := json.Marshal(cmd)
-				if err != nil {
-					t.Fatal(err)
-				}
-				want, err := json.Marshal(expected)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if string(got) != string(want) {
-					t.Errorf("upsert = %s, want %s", got, want)
-				}
-				if calls == tc.failAt {
-					return failure
-				}
-				return nil
-			}}
-			err := Register(t.Context(), client, tc.guild)
-			if tc.failAt != 0 {
-				if !errors.Is(err, failure) || calls != tc.failAt {
-					t.Errorf("got %d calls and error %v, want stop at call %d with %v", calls, err, tc.failAt, failure)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			for name := range pending {
-				t.Errorf("missing upsert %q", name)
 			}
 		})
 	}

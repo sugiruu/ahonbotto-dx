@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"ahonbotto-dx/internal/markov"
 	"ahonbotto-dx/internal/media"
 	"ahonbotto-dx/internal/player"
 	"ahonbotto-dx/internal/text"
+	d "github.com/disgoorg/disgo/discord"
 )
 
 // Handler routes guild slash commands. Import schedules a background history
@@ -19,19 +19,28 @@ type Handler struct {
 	Media  *media.Service
 	Markov *markov.Service
 	Import func(string)
+	views  viewStore
 }
 
-func say(content string) (text.Response, error) { return text.Response{Content: content}, nil }
+type result struct {
+	text.Response
+	panel  *view
+	render func(string) d.MessageUpdate
+}
 
-func (h *Handler) handle(ctx context.Context, r request) (text.Response, error) {
+func say(content string) (result, error) {
+	return result{Response: text.Response{Content: content}}, nil
+}
+
+func (h *Handler) handle(ctx context.Context, r request) (result, error) {
 	if r.guild == "" || r.channel == "" || r.user == "" {
-		return text.Response{}, invalid
+		return result{}, invalid
 	}
 	switch r.name {
 	case "markov":
 		chain, err := h.Markov.Toggle(ctx, r.guild, r.channel)
 		if err != nil {
-			return text.Response{}, err
+			return result{}, err
 		}
 		if !chain.Enabled {
 			return say("Markov desativado. Frases removidas.")
@@ -45,43 +54,30 @@ func (h *Handler) handle(ctx context.Context, r request) (text.Response, error) 
 			tr.Argument, err = r.argument("command")
 		}
 		if err != nil {
-			return text.Response{}, err
+			return result{}, err
 		}
 		for _, c := range catalog() {
 			if c.Name != "markov" {
 				tr.Catalog = append(tr.Catalog, c.Command)
 			}
 		}
-		return text.Handle(tr)
-	case "search":
-		q, err := r.argument("query")
-		if err != nil {
-			return text.Response{}, err
+		reply, err := text.Handle(tr)
+		return result{Response: reply}, err
+	case "play":
+		return h.play(ctx, r)
+	case "player", "queue", "pause", "next", "stop", "autoplay":
+		if len(r.options) != 0 {
+			return result{}, invalid
 		}
-		results, err := h.Media.Search(ctx, r.guild, r.user, q)
-		if errors.Is(err, media.ErrNoResults) {
-			return say("Nenhum resultado.")
-		}
-		if err != nil {
-			return text.Response{}, err
-		}
-		var list strings.Builder
-		for i, t := range results {
-			fmt.Fprintf(&list, "**%d** → %.200s\n", i+1, t.Title)
-		}
-		return text.Response{Title: "/select · 2 min", Description: list.String()}, nil
-	case "queue", "select":
-		return h.queue(ctx, r)
-	case "playing", "pause", "next", "stop", "autoplay":
-		return h.control(r)
+		return h.control(r, nil, r.name, 0)
 	default:
 		file, ok := clips[r.name]
 		if !ok {
-			return text.Response{}, invalid
+			return result{}, invalid
 		}
 		volume, err := option(r, "volume", 1)
 		if err != nil || volume < 1 || volume > 100 {
-			return text.Response{}, invalid
+			return result{}, invalid
 		}
 		voice := r.currentVoice()
 		if voice == "" {
@@ -97,52 +93,8 @@ func (h *Handler) handle(ctx context.Context, r request) (text.Response, error) 
 
 const joinVoice = "Entre no canal de voz para adicionar uma faixa."
 
-// queue resolves a video or search selection for the caller's voice channel.
-func (h *Handler) queue(ctx context.Context, r request) (text.Response, error) {
-	voice := r.currentVoice()
-	if voice == "" {
-		return say(joinVoice)
-	}
-	times, err := option(r, "times", 1)
-	if err != nil || times < 1 || times > 100 {
-		return text.Response{}, invalid
-	}
-	var auto *bool
-	if _, ok := r.options["autoplay"]; ok {
-		value, err := option(r, "autoplay", false)
-		if err != nil {
-			return text.Response{}, err
-		}
-		auto = &value
-	}
-	var track player.Track
-	if r.name == "queue" {
-		id, e := r.argument("video")
-		if e != nil {
-			return text.Response{}, e
-		}
-		track, err = h.Media.Resolve(ctx, id)
-	} else {
-		index, e := option(r, "number", 0)
-		if e != nil || index < 1 || index > 6 {
-			return text.Response{}, invalid
-		}
-		track, err = h.Media.Select(ctx, r.guild, r.user, index)
-	}
-	if errors.Is(err, media.ErrSelection) {
-		return say("Faça /search e selecione um resultado válido em até 2 minutos.")
-	}
-	if errors.Is(err, media.ErrVideo) {
-		return say("Informe um vídeo do YouTube. Listas e transmissões ao vivo não são suportadas.")
-	}
-	if err != nil {
-		return text.Response{}, err
-	}
-	return h.enqueue(r, voice, track, times, auto)
-}
-
-func (h *Handler) enqueue(r request, voice string, t player.Track, times int, auto *bool) (text.Response, error) {
-	err := h.Player.EnqueueChecked(r.guild, voice, r.currentVoice, r.currentBot, t, times, auto)
+func (h *Handler) enqueue(r request, voice string, t player.Track, times int, auto *bool) (result, error) {
+	err := h.Player.EnqueueObserved(r.guild, voice, r.currentVoice, r.currentBot, t, times, auto, r.observe)
 	if errors.Is(err, player.ErrCapacity) {
 		return say("Limite de reprodução atingido. Tente novamente mais tarde.")
 	}
@@ -150,50 +102,10 @@ func (h *Handler) enqueue(r request, voice string, t player.Track, times int, au
 		return say(joinVoice)
 	}
 	if err != nil {
-		return text.Response{}, err
+		return result{}, err
 	}
 	if r.name == "ayaya" {
 		return say("https://tenor.com/2F3R.gif")
 	}
-	return say(fmt.Sprintf("Na fila · %.200s × %d", t.Title, times))
-}
-
-func (h *Handler) control(r request) (text.Response, error) {
-	s, err := h.Player.Control(r.guild, r.sharedVoice, player.Action(r.name))
-	switch err {
-	case player.ErrIdle, player.ErrChannel:
-		return say("Nenhuma reprodução disponível neste canal de voz.")
-	case player.ErrPause:
-		return say("Não é possível pausar este áudio.")
-	case nil:
-	default:
-		return text.Response{}, err
-	}
-	switch r.name {
-	case "stop":
-		return say("Fila encerrada.")
-	case "next":
-		return say("Faixa pulada.")
-	}
-	if s.Channel == "" {
-		return say("Nada tocando.")
-	}
-	if s.Current == nil {
-		return say("Procurando a próxima faixa…")
-	}
-	status := "▶"
-	if s.Paused {
-		status = "⏸"
-	}
-	title := fmt.Sprintf("%s %.120s", status, s.Current.Title)
-	desc := fmt.Sprintf("Fila: %d · Autoplay: %t", s.Queued, s.Autoplay)
-	if s.Current.Duration > 0 {
-		desc += " · " + s.Current.Duration.String()
-	}
-	reply := text.Response{Title: title, Description: desc}
-	if id := s.Current.ID; id != "" {
-		reply.URL = "https://www.youtube.com/watch?v=" + id
-		reply.ThumbnailURL = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"
-	}
-	return reply, nil
+	return say(fmt.Sprintf("Na fila · %s × %d", safeTitle(t.Title, 200), times))
 }

@@ -1,4 +1,4 @@
-// Package media validates remote tracks and manages search results and audio leases.
+// Package media validates remote tracks and manages audio leases.
 package media
 
 import (
@@ -27,21 +27,12 @@ type Provider interface {
 var (
 	// ErrVideo identifies an invalid or unsupported video.
 	ErrVideo = errors.New("invalid or unsupported YouTube video")
-	// ErrSelection indicates an out-of-range result or an expired search.
-	ErrSelection = errors.New("invalid or expired selection")
 	// ErrNoResults indicates that a query yielded no eligible tracks.
 	ErrNoResults = errors.New("no playable results")
 	video        = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 )
 
-type audience struct{ guild, user string }
-type results struct {
-	tracks []player.Track
-	until  time.Time
-	timer  *time.Timer
-}
-
-// Service scopes searches to a guild and user and shares cached media within a guild.
+// Service searches for remote tracks and shares cached media within a guild.
 type Service struct {
 	provider Provider
 	cache    Cache
@@ -50,8 +41,6 @@ type Service struct {
 	ttl      time.Duration
 	now      func() time.Time
 
-	searchMu  sync.Mutex
-	searches  map[audience]results
 	cacheMu   sync.Mutex
 	recovered bool
 	quota     cacheQuota
@@ -76,17 +65,34 @@ func New(provider Provider, cache Cache, dir string, maxBytes int64, ttl time.Du
 	return &Service{
 		provider: provider, cache: cache, dir: dir,
 		maxBytes: maxBytes, ttl: ttl, now: time.Now,
-		quota:    newCacheQuota(maxBytes),
-		searches: make(map[audience]results),
-		leases:   make(map[string]int),
-		invalid:  make(map[string]bool),
-		digests:  make(map[string][sha256.Size]byte),
+		quota:   newCacheQuota(maxBytes),
+		leases:  make(map[string]int),
+		invalid: make(map[string]bool),
+		digests: make(map[string][sha256.Size]byte),
 	}
 }
 
 // IsVideoID reports whether id is a bare YouTube video ID. URLs are only
 // accepted at the command boundary through [VideoID].
 func IsVideoID(id string) bool { return video.MatchString(id) }
+
+// Recognize common link forms even when the scheme is missing or malformed.
+var linkPrefix = regexp.MustCompile(`(?i)^(?://|www\.|(?:https?|ftp|file|spotify|mailto|data):|` +
+	`(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|(?:\d+\.){3}\d+)(?:[/?#:]|$))`)
+
+// PlayInput returns a canonical video ID for a supported link or bare ID,
+// or an empty ID and nil error for search text. Empty input, playlists and
+// unsupported links return [ErrVideo].
+func PlayInput(query string) (string, error) {
+	query = strings.TrimSpace(query)
+	if id, err := VideoID(query); err == nil {
+		return id, nil
+	}
+	if query == "" || linkPrefix.MatchString(query) || strings.Contains(query, "://") {
+		return "", ErrVideo
+	}
+	return "", nil
+}
 
 // VideoID accepts bare IDs and single-video YouTube links.
 func VideoID(input string) (string, error) {
@@ -99,7 +105,7 @@ func VideoID(input string) (string, error) {
 		return "", ErrVideo
 	}
 	q, err := url.ParseQuery(u.RawQuery)
-	if err != nil || q.Has("list") || q.Has("listType") || len(q["v"]) > 1 {
+	if err != nil || q.Has("list") || q.Has("listType") || q.Has("playlist") || len(q["v"]) > 1 {
 		return "", ErrVideo
 	}
 	var id string
@@ -107,6 +113,9 @@ func VideoID(input string) (string, error) {
 	case "youtu.be", "www.youtu.be":
 		id = strings.TrimPrefix(u.Path, "/")
 	case "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com":
+		if u.Path == "/embed/videoseries" {
+			return "", ErrVideo
+		}
 		if u.Path == "/watch" {
 			id = q.Get("v")
 		} else {
@@ -140,6 +149,13 @@ func (s *Service) Resolve(ctx context.Context, input string) (player.Track, erro
 	return t, nil
 }
 
+// Find returns up to six distinct remote tracks in provider order. It does
+// not retain results or resolve playback metadata. Use [Service.Resolve]
+// for the selected ID.
+func (s *Service) Find(ctx context.Context, query string) ([]player.Track, error) {
+	return s.find(ctx, query, "")
+}
+
 func (s *Service) find(ctx context.Context, query, exclude string) ([]player.Track, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -165,49 +181,6 @@ func (s *Service) find(ctx context.Context, query, exclude string) ([]player.Tra
 		return nil, ErrNoResults
 	}
 	return tracks, nil
-}
-
-// Search returns up to six distinct tracks and saves them for [Service.Select]
-// for two minutes. A successful search replaces this user's prior guild results.
-func (s *Service) Search(ctx context.Context, guild, user, query string) ([]player.Track, error) {
-	tracks, err := s.find(ctx, query, "")
-	if err != nil {
-		return nil, err
-	}
-	s.searchMu.Lock()
-	defer s.searchMu.Unlock()
-	key := audience{guild, user}
-	if prev := s.searches[key].timer; prev != nil {
-		prev.Stop()
-	}
-	const lifetime = 120 * time.Second
-	r := results{tracks: append([]player.Track(nil), tracks...), until: s.now().Add(lifetime)}
-	r.timer = time.AfterFunc(lifetime, func() {
-		s.searchMu.Lock()
-		defer s.searchMu.Unlock()
-		if s.searches[key].timer == r.timer {
-			delete(s.searches, key)
-		}
-	})
-	s.searches[key] = r
-	return tracks, nil
-}
-
-// Select resolves a one-based result while the search is still valid.
-func (s *Service) Select(ctx context.Context, guild, user string, index int) (player.Track, error) {
-	s.searchMu.Lock()
-	key := audience{guild, user}
-	r := s.searches[key]
-	if r.timer != nil && !s.now().Before(r.until) {
-		r.timer.Stop()
-		delete(s.searches, key)
-		r = results{}
-	}
-	s.searchMu.Unlock()
-	if index < 1 || index > len(r.tracks) {
-		return player.Track{}, ErrSelection
-	}
-	return s.Resolve(ctx, r.tracks[index-1].ID)
 }
 
 // Related prefers a random track below 150% of the current duration.

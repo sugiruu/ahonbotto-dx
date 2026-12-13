@@ -122,8 +122,8 @@ func TestQueuePlaybackReusesCompletedCache(t *testing.T) {
 	h := Handler{Player: p, Media: service}
 
 	event, api, caches := interactionEvent(t, "22", interactionGuild, `{
-		"type":1,"name":"queue","options":[
-			{"type":3,"name":"video","value":"abcdefghijk"},
+		"type":1,"name":"play","options":[
+			{"type":3,"name":"query","value":"abcdefghijk"},
 			{"type":4,"name":"times","value":2}
 		]}`)
 	channel := snowflake.ID(42)

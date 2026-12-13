@@ -29,11 +29,11 @@ func TestSearch(t *testing.T) {
 		return response(200, `{"items":[
  {"id":{"videoId":"abcdefghijk"},"snippet":{"liveBroadcastContent":"live"}},
  {"id":{"videoId":"abcdefghijk"},"snippet":{"liveBroadcastContent":"upcoming"}},
- {"id":{"videoId":"abcdefghijk"},"snippet":{"liveBroadcastContent":"none","title":"A &amp; B"}}
+ {"id":{"videoId":"abcdefghijk"},"snippet":{"liveBroadcastContent":"none","title":"A &amp; B","channelTitle":"C &amp; D"}}
  ]}`), nil
 	})
 	tracks, err := p.Search(t.Context(), "a & b")
-	if err != nil || len(tracks) != 1 || tracks[0].Title != "A & B" || tracks[0].ID != "abcdefghijk" {
+	if err != nil || len(tracks) != 1 || tracks[0].Title != "A & B" || tracks[0].Author != "C & D" || tracks[0].ID != "abcdefghijk" {
 		t.Fatal(tracks, err)
 	}
 }
@@ -44,7 +44,7 @@ const audio = `{"mimeType":"audio/mp4","bitrate":256000,"url":"https://rr1.googl
 
 func fixture(t *testing.T, formats string, download roundTrip) *Provider {
 	t.Helper()
-	body := `{"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"Song","lengthSeconds":"123"},"streamingData":{"adaptiveFormats":[` + formats + `]}}`
+	body := `{"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"Song","author":"Artist","lengthSeconds":"123"},"streamingData":{"adaptiveFormats":[` + formats + `]}}`
 	p := New("", 0)
 	p.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("X-Goog-Api-Key") != "" {
@@ -93,7 +93,7 @@ func TestResolveAndStream(t *testing.T) {
 		}
 	})
 	track, err := p.Resolve(t.Context(), id)
-	if err != nil || track.ID != id || track.Title != "Song" || track.Duration != 123*time.Second {
+	if err != nil || track.ID != id || track.Title != "Song" || track.Author != "Artist" || track.Duration != 123*time.Second {
 		t.Fatal(track, err)
 	}
 	s, err := p.Stream(t.Context(), id)

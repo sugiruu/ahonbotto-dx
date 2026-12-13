@@ -76,7 +76,7 @@ func (p *Provider) Search(ctx context.Context, query string) ([]player.Track, er
 	var result struct {
 		Items []struct {
 			ID      struct{ VideoID string }
-			Snippet struct{ Title, LiveBroadcastContent string }
+			Snippet struct{ Title, ChannelTitle, LiveBroadcastContent string }
 		}
 	}
 	data, err := readMetadata(resp, searchLimit)
@@ -90,7 +90,11 @@ func (p *Provider) Search(ctx context.Context, query string) ([]player.Track, er
 	for _, item := range result.Items {
 		id := item.ID.VideoID
 		if media.IsVideoID(id) && item.Snippet.LiveBroadcastContent == "none" {
-			tracks = append(tracks, player.Track{ID: id, Title: html.UnescapeString(item.Snippet.Title)})
+			tracks = append(tracks, player.Track{
+				ID:     id,
+				Title:  html.UnescapeString(item.Snippet.Title),
+				Author: html.UnescapeString(item.Snippet.ChannelTitle),
+			})
 		}
 	}
 	return tracks, nil
@@ -246,5 +250,5 @@ func (p *Provider) Resolve(ctx context.Context, id string) (player.Track, error)
 	if err != nil {
 		return player.Track{}, err
 	}
-	return player.Track{ID: id, Title: v.Title, Duration: v.Duration}, nil
+	return player.Track{ID: id, Title: v.Title, Author: v.Author, Duration: v.Duration}, nil
 }

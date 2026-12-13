@@ -10,10 +10,10 @@ import (
 
 func TestBotVoiceTransitions(t *testing.T) {
 	f := newRouteFixture(t)
-	r := routeRequest("queue", "42", map[string]any{"video": "aaaaaaaaaaa", "times": 2})
+	r := routeRequest("play", "42", map[string]any{"query": "aaaaaaaaaaa", "times": 2})
 	r.guild = "11"
 	f.run(t, r)
-	e, api, c := interactionEvent(t, "22", interactionGuild, `{"type":1,"name":"playing"}`)
+	e, api, c := interactionEvent(t, "22", interactionGuild, `{"type":1,"name":"player"}`)
 	old, next := snowflake.ID(42), snowflake.ID(43)
 	c.botVoice = &next
 	update := func(user snowflake.ID, previous, current *snowflake.ID) {
@@ -35,7 +35,7 @@ func TestBotVoiceTransitions(t *testing.T) {
 	if err := f.Interaction(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
-	if api.embed().Title != "▶ First" {
+	if api.embed().Title != "Tocando · First" {
 		t.Fatal("new channel not authorized")
 	}
 	c.botVoice = nil
@@ -47,7 +47,7 @@ func TestBotVoiceTransitions(t *testing.T) {
 
 func TestQueueCapacityReply(t *testing.T) {
 	f := newRouteFixture(t)
-	r := routeRequest("queue", "42", map[string]any{"video": "aaaaaaaaaaa", "times": 100})
+	r := routeRequest("play", "42", map[string]any{"query": "aaaaaaaaaaa", "times": 100})
 	f.run(t, r)
 	if got := f.run(t, r); got.Content != "Limite de reprodução atingido. Tente novamente mais tarde." || f.Player.Playing("1").Queued != 99 {
 		t.Fatal(got)

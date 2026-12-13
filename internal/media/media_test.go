@@ -51,45 +51,66 @@ func TestVideoID(t *testing.T) {
 	}
 }
 
-func TestSearchSelectRelated(t *testing.T) {
+func TestPlayInput(t *testing.T) {
+	for _, query := range []string{" " + id + " ", "https://youtu.be/" + id + "?t=10", "https://music.youtube.com/watch?v=" + id} {
+		if got, err := PlayInput(query); got != id || err != nil {
+			t.Errorf("%q got %q %v", query, got, err)
+		}
+	}
+	for _, query := range []string{"song", "  AC/DC live ", "Artist: title", "100% música", "will.i.am songs", "playlist de rock"} {
+		if got, err := PlayInput(query); got != "" || err != nil {
+			t.Errorf("%q got %q %v", query, got, err)
+		}
+	}
+	for _, query := range []string{
+		"  ", "https://youtu.be/bad", "https://youtube.com/playlist?list=PL",
+		"https://youtube.com/watch?v=" + id + "&list=PL", "https://youtu.be/" + id + "?listType=playlist",
+		"https://youtube.com/embed/videoseries", "https://youtube.com/embed/" + id + "?playlist=abcdefghijk",
+		"https://example.com/music", "ftp://youtu.be/" + id, "file:///tmp/song",
+		"//youtube.com/watch?v=" + id, "youtu.be/" + id, "WWW.YOUTUBE.COM/playlist?list=PL",
+		"open.spotify.com/track/song", "spotify:track:song", "http:/bad", "https://%",
+	} {
+		if got, err := PlayInput(query); got != "" || !errors.Is(err, ErrVideo) {
+			t.Errorf("%q got %q %v", query, got, err)
+		}
+	}
+}
+
+func TestFindFiltersAndLimitsResults(t *testing.T) {
 	ctx := t.Context()
-	first := player.Track{ID: id, Title: "title"}
-	p := &upstream{tracks: []player.Track{{ID: "bad"}, {ID: "12345678901", Local: "clip"}, first, first}}
+	first := player.Track{ID: id, Title: "title", Author: "channel"}
+	p := &upstream{tracks: []player.Track{
+		{ID: "bad"}, {ID: "12345678901", Local: "clip"}, {ID: id, Duration: -1}, first, first,
+	}}
 	for n := 1; n <= 7; n++ {
 		p.tracks = append(p.tracks, player.Track{ID: fmt.Sprintf("%011d", n)})
 	}
 	s := New(p, nil, "", 0, 0)
-	now := time.Unix(1000, 0)
-	s.now = func() time.Time { return now }
-	tracks, err := s.Search(ctx, "1", "2", "query")
+	tracks, err := s.Find(ctx, "query")
 	if err != nil || len(tracks) != 6 || tracks[0] != first || tracks[5].ID != "00000000005" {
-		t.Fatalf("search %v %v", tracks, err)
+		t.Fatalf("find %v %v", tracks, err)
 	}
 	tracks[0] = player.Track{}
-	for _, a := range []audience{{"2", "2"}, {"1", "3"}} {
-		if _, err := s.Select(ctx, a.guild, a.user, 1); !errors.Is(err, ErrSelection) {
-			t.Fatal(err)
-		}
+	again, err := s.Find(ctx, "query")
+	if err != nil || len(again) != 6 || again[0] != first {
+		t.Fatalf("second find %v %v", again, err)
 	}
-	for _, i := range []int{-1, 0, 7} {
-		if _, err := s.Select(ctx, "1", "2", i); !errors.Is(err, ErrSelection) {
-			t.Fatal(err)
-		}
-	}
+}
+
+func TestRelatedExcludesCurrentTrack(t *testing.T) {
+	ctx := t.Context()
+	first := player.Track{ID: id, Title: "title"}
+	p := &upstream{tracks: []player.Track{first, {ID: "00000000001"}}}
+	s := New(p, nil, "", 0, 0)
 	got, err := s.Related(ctx, first)
 	if err != nil || got.ID != "00000000001" {
 		t.Fatalf("related %v %v", got, err)
 	}
-	now = now.Add(119 * time.Second)
-	got, err = s.Select(ctx, "1", "2", 1)
-	if err != nil || got != first {
-		t.Fatalf("selection %v %v", got, err)
-	}
-	now = now.Add(time.Second)
-	if _, err := s.Select(ctx, "1", "2", 1); !errors.Is(err, ErrSelection) {
-		t.Fatal(err)
-	}
-	if _, err := s.Resolve(ctx, "12345678901"); !errors.Is(err, ErrVideo) {
+}
+
+func TestResolveRejectsLocalTrack(t *testing.T) {
+	s := New(&upstream{tracks: []player.Track{{ID: id, Local: "clip"}}}, nil, "", 0, 0)
+	if _, err := s.Resolve(t.Context(), id); !errors.Is(err, ErrVideo) {
 		t.Fatal("allowed provider to set local filename")
 	}
 }
@@ -106,22 +127,63 @@ func TestRelatedDuration(t *testing.T) {
 	}
 }
 
-func TestUnusedSearchExpires(t *testing.T) {
+type searchOnly struct {
+	Provider
+	search func(context.Context, string) ([]player.Track, error)
+}
+
+func (p searchOnly) Search(ctx context.Context, query string) ([]player.Track, error) {
+	return p.search(ctx, query)
+}
+
+func TestFindOverlappingQueries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := New(&upstream{tracks: []player.Track{{ID: id}}}, nil, "", 0, 0)
-		search := func(user string) { _, err := s.Search(t.Context(), "1", user, "query"); check(t, err) }
-		search("a")
-		search("b")
-		time.Sleep(time.Minute)
-		search("b")
-		time.Sleep(time.Minute)
-		synctest.Wait()
-		if len(s.searches) != 1 {
-			t.Fatal(s.searches)
+		release := make(chan struct{})
+		p := searchOnly{search: func(_ context.Context, query string) ([]player.Track, error) {
+			if query == "first" {
+				<-release
+			}
+			return []player.Track{{ID: id, Title: query}}, nil
+		}}
+		s := New(p, nil, "", 0, 0)
+		find := func(query string) {
+			tracks, err := s.Find(t.Context(), query)
+			if err != nil || len(tracks) != 1 || tracks[0].Title != query {
+				t.Errorf("%q got %v %v", query, tracks, err)
+			}
 		}
-		_, err := s.Select(t.Context(), "1", "b", 1)
-		check(t, err)
+		go find("first")
+		synctest.Wait()
+		find("second")
+		close(release)
+		synctest.Wait()
 	})
+}
+
+func TestFindQueryAndErrors(t *testing.T) {
+	failure := errors.New("search failed")
+	p := searchOnly{search: func(ctx context.Context, query string) ([]player.Track, error) {
+		switch query {
+		case "invalid":
+			return []player.Track{{ID: "bad"}}, nil
+		case "error":
+			return nil, failure
+		case "song":
+			return []player.Track{{ID: id}}, nil
+		default:
+			t.Fatalf("unexpected query %q", query)
+			return nil, nil
+		}
+	}}
+	s := New(p, nil, "", 0, 0)
+	for query, want := range map[string]error{" ": ErrNoResults, "invalid": ErrNoResults, "error": failure} {
+		if tracks, err := s.Find(t.Context(), query); len(tracks) != 0 || !errors.Is(err, want) {
+			t.Errorf("%q got %v %v", query, tracks, err)
+		}
+	}
+	if tracks, err := s.Find(t.Context(), " song "); err != nil || len(tracks) != 1 || tracks[0].ID != id {
+		t.Fatal(tracks, err)
+	}
 }
 
 type snippets struct{ *upstream }

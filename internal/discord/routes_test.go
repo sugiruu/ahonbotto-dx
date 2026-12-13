@@ -88,6 +88,7 @@ func newRouteFixture(t *testing.T) *routeFixture {
 	f := &routeFixture{store: db, Handler: &Handler{
 		Player: p, Media: m, Markov: markov.New(db, routeHistory{}, markov.Config{}),
 	}}
+	t.Cleanup(f.Handler.Close)
 	f.Import = func(guild string) {
 		f.imports = append(f.imports, guild)
 		if err := f.Markov.Import(t.Context(), guild); err != nil {
@@ -117,7 +118,7 @@ func (f *routeFixture) run(t *testing.T, r request) text.Response {
 	if err != nil {
 		t.Fatalf("/%s: %v", r.name, err)
 	}
-	return got
+	return got.Response
 }
 
 func TestRouteText(t *testing.T) {
@@ -181,52 +182,19 @@ func TestRouteMarkovGuildMembers(t *testing.T) {
 	}
 }
 
-func TestRouteSearchSelectionScope(t *testing.T) {
-	f := newRouteFixture(t)
-	got := f.run(t, routeRequest("search", "", map[string]any{"query": "music"}))
-	if got.Title != "/select · 2 min" || got.Description != "**1** → First\n**2** → Second\n" {
-		t.Fatal(got)
-	}
-	pick := routeRequest("select", "4", map[string]any{"number": 2, "times": 2, "autoplay": true})
-	otherUser, otherGuild := pick, pick
-	otherUser.user = "5"
-	otherGuild.guild = "6"
-	for _, r := range []request{otherUser, otherGuild, routeRequest("select", "4", map[string]any{"number": 3})} {
-		if got := f.run(t, r); !strings.Contains(got.Content, "Faça /search") || f.Player.Playing(r.guild).Channel != "" {
-			t.Fatalf("unexpected selection: %+v", got)
-		}
-	}
-	if got := f.run(t, pick); got.Content != "Na fila · Second × 2" {
-		t.Fatal(got)
-	}
-	if s := f.Player.Playing(pick.guild); s.Channel != "4" || s.Current == nil || s.Current.ID != "bbbbbbbbbbb" || s.Queued != 1 || !s.Autoplay {
-		t.Fatalf("selected: %+v", s)
-	}
-}
-
 func TestRouteEnqueueAutoplay(t *testing.T) {
-	for _, name := range []string{"queue", "select"} {
-		t.Run(name, func(t *testing.T) {
-			f := newRouteFixture(t)
-			f.run(t, routeRequest("queue", "4", map[string]any{"video": "aaaaaaaaaaa", "autoplay": true}))
-			opts := map[string]any{"video": "aaaaaaaaaaa"}
-			if name == "select" {
-				opts = map[string]any{"number": 1}
-			}
-			check := func(queued int, autoplay bool) {
-				t.Helper()
-				if name == "select" {
-					f.run(t, routeRequest("search", "", map[string]any{"query": "music"}))
-				}
-				f.run(t, routeRequest(name, "4", opts))
-				if s := f.Player.Playing("1"); s.Queued != queued || s.Autoplay != autoplay {
-					t.Fatalf("options %v: %+v", opts, s)
-				}
-			}
-			check(1, true)
-			opts["autoplay"] = false
-			check(2, false)
-		})
+	f := newRouteFixture(t)
+	opts := map[string]any{"query": "aaaaaaaaaaa", "autoplay": true}
+	f.run(t, routeRequest("play", "4", opts))
+	delete(opts, "autoplay")
+	f.run(t, routeRequest("play", "4", opts))
+	if !f.Player.Playing("1").Autoplay {
+		t.Fatal("omission disabled autoplay")
+	}
+	opts["autoplay"] = false
+	f.run(t, routeRequest("play", "4", opts))
+	if s := f.Player.Playing("1"); s.Queued != 2 || s.Autoplay {
+		t.Fatal(s)
 	}
 }
 
@@ -234,7 +202,7 @@ func TestRouteGuildControls(t *testing.T) {
 	for _, voice := range []string{"", "5", "4"} {
 		t.Run("voice="+voice, func(t *testing.T) {
 			f := newRouteFixture(t)
-			queue := routeRequest("queue", "4", map[string]any{"video": "https://youtu.be/aaaaaaaaaaa", "times": 2, "autoplay": true})
+			queue := routeRequest("play", "4", map[string]any{"query": "https://youtu.be/aaaaaaaaaaa", "times": 2, "autoplay": true})
 			if got := f.run(t, queue); got.Content != "Na fila · First × 2" {
 				t.Fatal(got)
 			}
@@ -244,14 +212,14 @@ func TestRouteGuildControls(t *testing.T) {
 				r.guild, r.user = guild, "7"
 				return f.run(t, r)
 			}
-			for _, name := range []string{"playing", "pause", "next", "autoplay", "stop"} {
+			for _, name := range []string{"player", "pause", "next", "autoplay", "stop"} {
 				if got := control(name, "9"); got.Content != "Nenhuma reprodução disponível neste canal de voz." {
 					t.Errorf("other guild /%s: %+v", name, got)
 				}
 			}
 			if voice != "4" {
 				before := f.Player.Playing("1")
-				for _, name := range []string{"playing", "pause", "next", "autoplay", "stop"} {
+				for _, name := range []string{"player", "pause", "next", "autoplay", "stop"} {
 					got := control(name, "1")
 					if got != (text.Response{Content: "Nenhuma reprodução disponível neste canal de voz."}) {
 						t.Errorf("/%s exposed playback: %+v", name, got)
@@ -262,16 +230,16 @@ func TestRouteGuildControls(t *testing.T) {
 				}
 				return
 			}
-			if got := control("playing", "1"); got.Title != "▶ First" || got.Description != "Fila: 1 · Autoplay: true · 1m0s" || got.URL != "https://www.youtube.com/watch?v=aaaaaaaaaaa" || got.ThumbnailURL != "https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg" {
+			if got, err := f.handle(t.Context(), routeRequest("player", "4", nil)); err != nil || got.panel == nil || got.panel.session == "" {
+				t.Fatal(got, err)
+			}
+			if got := control("pause", "1"); !f.Player.Playing("1").Paused {
 				t.Fatal(got)
 			}
-			if got := control("pause", "1"); got.Title != "⏸ First" || !f.Player.Playing("1").Paused {
+			if got := control("pause", "1"); f.Player.Playing("1").Paused {
 				t.Fatal(got)
 			}
-			if got := control("pause", "1"); got.Title != "▶ First" || f.Player.Playing("1").Paused {
-				t.Fatal(got)
-			}
-			if got := control("autoplay", "1"); !strings.Contains(got.Description, "Autoplay: false") || f.Player.Playing("1").Autoplay {
+			if got := control("autoplay", "1"); f.Player.Playing("1").Autoplay {
 				t.Fatal(got)
 			}
 			if got := control("next", "1"); got.Content != "Faixa pulada." || f.Player.Playing("1").Queued != 0 || f.Player.Playing("1").Current == nil {
@@ -306,6 +274,9 @@ func TestRouteClips(t *testing.T) {
 			if s.Current == nil || *s.Current != (player.Track{Title: title, Local: file, Volume: volume}) || s.Channel != "4" || s.Queued != 0 || s.Autoplay {
 				t.Fatalf("clip: %+v, state: %+v", s.Current, s)
 			}
+			if got := f.run(t, routeRequest("autoplay", "4", nil)); !strings.Contains(got.Content, "clipes") || f.Player.Playing("1").Autoplay {
+				t.Fatal(got)
+			}
 			if got := f.run(t, routeRequest("pause", "4", nil)); got.Content != "Não é possível pausar este áudio." || f.Player.Playing("1").Paused {
 				t.Fatal(got)
 			}
@@ -315,17 +286,17 @@ func TestRouteClips(t *testing.T) {
 
 func TestRouteEnqueueRequiresVoice(t *testing.T) {
 	f := newRouteFixture(t)
-	f.run(t, routeRequest("search", "", map[string]any{"query": "music"}))
+
 	requests := []request{
-		routeRequest("queue", "", map[string]any{"video": "bbbbbbbbbbb"}),
-		routeRequest("select", "", map[string]any{"number": 2}),
+		routeRequest("play", "", map[string]any{"query": "bbbbbbbbbbb"}),
+		routeRequest("play", "", map[string]any{"query": "music"}),
 	}
 	for name := range clips {
 		requests = append(requests, routeRequest(name, "", nil))
 	}
 	for _, voice := range []string{"", "5"} {
 		if voice != "" {
-			f.run(t, routeRequest("queue", "4", map[string]any{"video": "aaaaaaaaaaa"}))
+			f.run(t, routeRequest("play", "4", map[string]any{"query": "aaaaaaaaaaa"}))
 		}
 		for _, r := range requests {
 			r.currentVoice = func() string { return voice }
@@ -347,11 +318,11 @@ func TestRouteInvalidRequests(t *testing.T) {
 	for _, r := range []request{
 		guild, channel, user, routeRequest("unknown", "4", nil),
 		routeRequest("usage", "", nil),
-		routeRequest("search", "", map[string]any{"query": strings.Repeat("á", 501)}),
-		routeRequest("queue", "4", map[string]any{"video": nil}),
-		routeRequest("queue", "4", map[string]any{"video": "aaaaaaaaaaa", "times": 0}),
-		routeRequest("queue", "4", map[string]any{"video": "aaaaaaaaaaa", "times": 101}),
-		routeRequest("queue", "4", map[string]any{"video": "aaaaaaaaaaa", "autoplay": "true"}),
+		routeRequest("play", "4", map[string]any{"query": strings.Repeat("á", 501)}),
+		routeRequest("play", "4", map[string]any{"query": nil}),
+		routeRequest("play", "4", map[string]any{"query": "aaaaaaaaaaa", "times": 0}),
+		routeRequest("play", "4", map[string]any{"query": "aaaaaaaaaaa", "times": 101}),
+		routeRequest("play", "4", map[string]any{"query": "aaaaaaaaaaa", "autoplay": "true"}),
 		routeRequest("select", "4", nil),
 		routeRequest("select", "4", map[string]any{"number": 7}),
 		routeRequest("select", "4", map[string]any{"number": 1.5}),
@@ -370,15 +341,15 @@ func TestRouteInvalidRequests(t *testing.T) {
 
 func TestRouteProviderErrors(t *testing.T) {
 	f := newRouteFixture(t)
-	if got := f.run(t, routeRequest("search", "", map[string]any{"query": "empty"})); got.Content != "Nenhum resultado." {
+	if got := f.run(t, routeRequest("play", "4", map[string]any{"query": "empty"})); got.Content != "Nenhum resultado." {
 		t.Fatal(got)
 	}
-	if got := f.run(t, routeRequest("queue", "4", map[string]any{"video": "bad-id"})); !strings.Contains(got.Content, "Informe um vídeo") {
+	if got := f.run(t, routeRequest("play", "4", map[string]any{"query": "https://example.com/bad-id"})); !strings.Contains(got.Content, "Informe um vídeo") {
 		t.Fatal(got)
 	}
 	for _, r := range []request{
-		routeRequest("search", "", map[string]any{"query": "failure"}),
-		routeRequest("queue", "4", map[string]any{"video": "ccccccccccc"}),
+		routeRequest("play", "4", map[string]any{"query": "failure"}),
+		routeRequest("play", "4", map[string]any{"query": "ccccccccccc"}),
 	} {
 		if _, err := f.handle(t.Context(), r); !errors.Is(err, errRouteProvider) {
 			t.Errorf("/%s: got %v, want provider failure", r.name, err)

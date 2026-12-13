@@ -15,14 +15,6 @@ import (
 // cannot remove a newly reopened file.
 func (s *Service) Cleanup(ctx context.Context) error {
 	now := s.now()
-	s.searchMu.Lock()
-	for k, r := range s.searches {
-		if !now.Before(r.until) {
-			r.timer.Stop()
-			delete(s.searches, k)
-		}
-	}
-	s.searchMu.Unlock()
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 	if err := s.checkDir(); err != nil {

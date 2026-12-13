@@ -47,6 +47,8 @@ systemctl --user start ahonbotto-update.service  # Update now
 ~/.local/share/ahonbotto-dx/current/bin/ahonctl auto-update  # Daily
 ```
 
+After rolling back the player upgrade, run `ahonbotto register <scope>` with the previous binary for each affected guild ID or `global`. Then delete only the new `/play` and `/player` commands in that scope.
+
 ## Publish
 
 Run **Actions → Release** on the default branch. Tags start at `v1.0.0`, then follow your patch, minor or major selection.

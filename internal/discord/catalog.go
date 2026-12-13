@@ -2,16 +2,12 @@
 package discord
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"strings"
 
 	"ahonbotto-dx/internal/text"
-	"github.com/disgoorg/disgo/bot"
 	d "github.com/disgoorg/disgo/discord"
-	"github.com/disgoorg/disgo/rest"
-	"github.com/disgoorg/snowflake/v2"
 )
 
 var clips = map[string]string{"ayaya": "ayaya.webm", "jeff": "jeff.webm", "seinfeld": "seinfeld.webm", "yee": "yee.webm", "yeexp": "yee-xp.webm"}
@@ -52,42 +48,21 @@ func catalog() []command {
 	add("rola", "Check the final digits of this interaction", false)
 	add("karen", "muu", false)
 	add("markov", "Toggle Markov learning here. Disabling deletes the guild's learned sentences.", false)
-	add("search", "Search YouTube and select a result within two minutes", true, str("query", "Video search"))
-	repeat := d.ApplicationCommandOptionInt{Name: "times", Description: "Number of plays", MinValue: new(1), MaxValue: new(100)}
-	auto := d.ApplicationCommandOptionBool{Name: "autoplay", Description: "Continue with related music"}
-	add("queue", "Queue a single YouTube video", true, str("video", "YouTube URL or ID"), repeat, auto)
-	add("select", "Queue a result from your last search", true, d.ApplicationCommandOptionInt{Name: "number", Description: "Result number", Required: true, MinValue: new(1), MaxValue: new(6)}, repeat, auto)
-	add("playing", "Show current playback", true)
-	add("pause", "Pause or resume the current song", true)
-	add("stop", "Clear the queue and disconnect", true)
-	add("next", "Skip the current track", true)
-	add("autoplay", "Toggle related music", true)
+	repeat := d.ApplicationCommandOptionInt{Name: "times", Description: "Quantas vezes tocar o vídeo (1 a 100)", MinValue: new(1), MaxValue: new(100)}
+	auto := d.ApplicationCommandOptionBool{Name: "autoplay", Description: "Tocar músicas relacionadas automaticamente (omita para manter a configuração atual)"}
+	add("play", "Busque no YouTube ou adicione um vídeo à fila pelo link ou ID", true, str("query", "Termos de busca, link ou ID de um vídeo do YouTube"), repeat, auto)
+	add("queue", "Veja a faixa atual e as próximas músicas da fila", true)
+	add("player", "Abra seu painel privado para controlar a reprodução", true)
+	add("pause", "Pause ou retome a faixa atual", true)
+	add("stop", "Limpe a fila e desconecte o bot", true)
+	add("next", "Pule a faixa atual", true)
+	add("autoplay", "Ative ou desative músicas relacionadas", true)
 	for _, name := range slices.Sorted(maps.Keys(clips)) {
-		add(name, "Play the "+name+" clip", true, d.ApplicationCommandOptionInt{Name: "volume", Description: "Volume multiplier (default 1)", MinValue: new(1), MaxValue: new(100)})
+		add(name, "Toque o clipe "+name, true, d.ApplicationCommandOptionInt{Name: "volume", Description: "Multiplicador de volume (padrão 1)", MinValue: new(1), MaxValue: new(100)})
 	}
 	return list
 }
 
 func (c command) slash() d.SlashCommandCreate {
 	return d.SlashCommandCreate{Name: c.Name, Description: c.Description, Options: c.options, Contexts: []d.InteractionContextType{d.InteractionContextTypeGuild}}
-}
-
-// Register creates or updates each slash command without removing unrelated
-// commands. A zero guild selects global registration. On failure, previously
-// applied changes remain in effect and registration can be retried.
-func Register(ctx context.Context, client *bot.Client, guild snowflake.ID) error {
-	for _, c := range catalog() {
-		var err error
-		cmd := c.slash()
-		if guild == 0 {
-			_, err = client.Rest.CreateGlobalCommand(client.ApplicationID, cmd, rest.WithCtx(ctx))
-		} else {
-			cmd.Contexts = nil
-			_, err = client.Rest.CreateGuildCommand(client.ApplicationID, guild, cmd, rest.WithCtx(ctx))
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }

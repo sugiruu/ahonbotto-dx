@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"sync"
 	"time"
 
 	"ahonbotto-dx/internal/audio"
@@ -80,14 +79,22 @@ func serve(ctx context.Context, cfg config.Config, client *bot.Client) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	jobs := &workers{ctx: ctx}
-	defer func() { cancel(); jobs.wait() }()
 	h := discord.Handler{Player: p, Media: library, Markov: learning, Import: func(guild string) {
 		jobs.launch("history import", func(ctx context.Context) error { return learning.Import(ctx, guild) })
 	}}
-	client.AddEventListeners(
+	defer func() {
+		cancel()
+		jobs.wait()
+		h.Close()
+	}()
+	listeners := []bot.EventListener{
 		bot.NewListenerFunc(h.VoiceState),
 		bot.NewListenerFunc(jobs.interactions(h.Interaction)),
-		bot.NewListenerFunc(jobs.inbox(learning)))
+		bot.NewListenerFunc(jobs.components(h.Component)),
+		bot.NewListenerFunc(jobs.inbox(learning)),
+	}
+	client.AddEventListeners(listeners...)
+	defer client.RemoveEventListeners(listeners...)
 	if err := startGateway(ctx, client); err != nil {
 		if errors.Is(context.Cause(ctx), errDisconnected) {
 			return errDisconnected
@@ -105,34 +112,4 @@ func serve(ctx context.Context, cfg config.Config, client *bot.Client) error {
 		return errDisconnected
 	}
 	return nil
-}
-
-// Prevent late gateway callbacks from adding work while the stores close.
-type workers struct {
-	ctx    context.Context
-	mu     sync.Mutex
-	wg     sync.WaitGroup
-	closed bool
-}
-
-func (w *workers) launch(task string, fn func(context.Context) error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed || w.ctx.Err() != nil {
-		return
-	}
-	w.wg.Go(func() {
-		if err := fn(w.ctx); err != nil && !errors.Is(err, context.Canceled) {
-			// Provider URLs and interaction errors can contain secrets.
-			slog.Warn("background task failed", "task", task, "kind", fmt.Sprintf("%T", err))
-		}
-	})
-}
-
-// wait stops admission before waiting so late callbacks cannot race shutdown.
-func (w *workers) wait() {
-	w.mu.Lock()
-	w.closed = true
-	w.mu.Unlock()
-	w.wg.Wait()
 }

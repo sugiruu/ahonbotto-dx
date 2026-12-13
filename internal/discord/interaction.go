@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"ahonbotto-dx/internal/player"
 	"ahonbotto-dx/internal/text"
 	"ahonbotto-dx/resources"
+	"github.com/disgoorg/disgo/bot"
 	d "github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/rest"
@@ -19,9 +21,12 @@ import (
 
 type request struct {
 	guild, channel, user, id, name, avatar string
+	observe                                func(player.Event)
 	currentVoice, currentBot               func() string
 	options                                map[string]d.SlashCommandOption
 }
+
+const playHint = "Use /play para buscar ou adicionar um vídeo à fila."
 
 var invalid = errors.New("invalid command options")
 
@@ -39,13 +44,13 @@ func option[T string | bool | int](r request, name string, def T) (T, error) {
 	return value, nil
 }
 
-func decode(e *events.ApplicationCommandInteractionCreate, data d.SlashCommandInteractionData) (request, error) {
+func caller(e d.Interaction, client *bot.Client) (request, error) {
 	gid := e.GuildID()
 	if gid == nil || *gid == 0 || e.Channel().MessageChannel == nil || e.Channel().ID() == 0 || e.Member() == nil || e.User().ID == 0 || e.ID() == 0 {
 		return request{}, invalid
 	}
-	r := request{guild: gid.String(), channel: e.Channel().ID().String(), user: e.User().ID.String(), id: e.ID().String(), name: data.CommandName(), options: data.Options}
-	client := e.Client()
+	r := request{guild: gid.String(), channel: e.Channel().ID().String(), user: e.User().ID.String(), id: e.ID().String()}
+
 	guild, user := *gid, e.User().ID
 	r.currentVoice = func() string {
 		if client.ID() == 0 {
@@ -54,6 +59,16 @@ func decode(e *events.ApplicationCommandInteractionCreate, data d.SlashCommandIn
 		return cachedChannel(client, guild, user)
 	}
 	r.currentBot = func() string { return cachedChannel(client, guild, client.ID()) }
+	return r, nil
+}
+
+func decode(e *events.ApplicationCommandInteractionCreate, data d.SlashCommandInteractionData) (request, error) {
+	client := e.Client()
+	r, err := caller(&e.ApplicationCommandInteraction, client)
+	if err != nil {
+		return r, err
+	}
+	r.name, r.options = data.CommandName(), data.Options
 	r.avatar = e.User().EffectiveAvatarURL()
 	if r.name == "about" {
 		if self, ok := client.Caches.SelfUser(); ok {
@@ -106,7 +121,7 @@ func message(response text.Response) (d.MessageUpdate, error) {
 // Discord fixes reply visibility when the interaction is deferred.
 func privatePlayback(name string) bool {
 	switch name {
-	case "search", "queue", "select", "playing", "pause", "autoplay", "next", "stop":
+	case "play", "player", "search", "queue", "select", "playing", "pause", "autoplay", "next", "stop":
 		return true
 	}
 	_, clip := clips[name]
@@ -125,24 +140,25 @@ func (h *Handler) Interaction(ctx context.Context, e *events.ApplicationCommandI
 		return err
 	}
 	r, err := decode(e, data)
-	var reply text.Response
+	target := responseTarget{e.Client().Rest, e.ApplicationID(), e.Token()}
+	var confirmed func()
+	r.observe, confirmed = h.failureNotice(target)
+	defer confirmed()
+	var reply result
 	if err == nil {
 		work, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
-		reply, err = h.handle(work, r)
-	}
-	if err != nil {
-		reply.Content = "Não foi possível concluir o comando. Tente novamente."
-		if errors.Is(err, invalid) {
-			reply.Content = "Confira os argumentos com /usage e use o comando em um servidor."
+		_, legacyVideo := r.options["video"]
+		switch {
+		case r.name == "search", r.name == "select", r.name == "queue" && legacyVideo:
+			reply, err = say(playHint)
+		case r.name == "playing":
+			reply, err = say("Use /player para ver e controlar a reprodução.")
+		default:
+			reply, err = h.handle(work, r)
 		}
 	}
-	m, buildErr := message(reply)
-	if buildErr != nil {
-		return buildErr
-	}
-	_, sendErr := e.Client().Rest.UpdateInteractionResponse(e.ApplicationID(), e.Token(), m, rest.WithCtx(ctx))
-	return errors.Join(err, sendErr)
+	return h.deliver(ctx, target, r, reply, err, false)
 }
 
 func (r request) argument(key string) (string, error) {
