@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 
 	yt "github.com/kkdai/youtube/v2"
 )
@@ -30,7 +31,37 @@ func (p *Provider) Stream(ctx context.Context, id string) (io.ReadCloser, error)
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	return &stream{ctx: ctx, cancel: cancel, client: p.client, format: f}, nil
+	client := *p.client
+	client.CheckRedirect = checkAudioRedirect
+	return &stream{ctx: ctx, cancel: cancel, client: &client, format: f}, nil
+}
+
+// checkAudioRedirect allows CDN routing only for the original media and
+// encoding. Compare decoded fields without rewriting either signed URL.
+func checkAudioRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) > 3 || req.Method != http.MethodGet || !trusted(req.URL.String()) {
+		return http.ErrUseLastResponse
+	}
+	original := via[0].URL
+	if original.EscapedPath() != "/videoplayback" || req.URL.EscapedPath() != "/videoplayback" {
+		return http.ErrUseLastResponse
+	}
+	from, err := url.ParseQuery(original.RawQuery)
+	if err != nil {
+		return http.ErrUseLastResponse
+	}
+	to, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return http.ErrUseLastResponse
+	}
+	for _, key := range []string{"id", "itag", "clen", "lmt"} {
+		if len(from[key]) != 1 || len(to[key]) != 1 || from.Get(key) == "" || from.Get(key) != to.Get(key) {
+			return http.ErrUseLastResponse
+		}
+	}
+	// net/http otherwise sends the previous signed URL as the referrer.
+	req.Header.Del("Referer")
+	return nil
 }
 
 func (s *stream) Close() error { s.cancel(); return nil }

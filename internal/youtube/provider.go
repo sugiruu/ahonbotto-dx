@@ -45,7 +45,7 @@ func New(token string, maxBytes int64) *Provider {
 	return &Provider{token: token, maxBytes: maxBytes, client: &http.Client{
 		Timeout:   30 * time.Second,
 		Transport: http.DefaultTransport,
-		// Never forward the API key or follow a stream off the approved host.
+		// Search must never forward its API key to a redirect target.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
@@ -120,7 +120,7 @@ type metadataTransport struct {
 }
 
 // checkMetadataRedirect limits HTML lookups to three hops between YouTube's
-// desktop and mobile sites. Search and audio use the original client.
+// desktop and mobile sites. Search and audio have separate redirect policies.
 func checkMetadataRedirect(req *http.Request, via []*http.Request) error {
 	u := req.URL
 	if len(via) > 3 || u.Scheme != "https" || u.User != nil {
@@ -189,7 +189,9 @@ func (p *Provider) video(ctx context.Context, id string) (*yt.Video, yt.Format, 
 	httpClient := *p.client
 	httpClient.CheckRedirect = checkMetadataRedirect
 	httpClient.Transport = metadataTransport{ctx, p.client.Transport}
-	client := yt.Client{HTTPClient: &httpClient}
+	// The SDK's Android default can return valid metadata but HTTP 403
+	// on the first audio range. Use its documented media playback params.
+	client := yt.Client{HTTPClient: &httpClient, PlayerParams: "2AMB"}
 	v, err := client.GetVideoContext(ctx, id)
 	if err != nil {
 		if errors.Is(err, media.ErrVideo) {
