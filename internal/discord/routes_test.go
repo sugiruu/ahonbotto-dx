@@ -132,7 +132,7 @@ func TestRouteText(t *testing.T) {
 	if got := run("karen", nil); got.Attachment != "karen.png" || got.ImageURL != "attachment://karen.png" {
 		t.Errorf("karen: %+v", got)
 	}
-	if got := run("rola", nil); got.Content != "Triplos! (1777)" {
+	if got := run("rola", nil); got.Content != "<@3>, Triplos! (1777)" {
 		t.Errorf("rola: %+v", got)
 	}
 	help := run("help", nil)
