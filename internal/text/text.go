@@ -21,8 +21,8 @@ type Command struct {
 
 // Request contains command arguments, interaction identity and help metadata.
 type Request struct {
-	Name, Argument, InteractionID, AuthorID, AvatarURL string
-	Catalog                                            []Command
+	Name, Argument, InteractionID, AvatarURL string
+	Catalog                                  []Command
 }
 
 // Response combines message content with optional embed and attachment data.
@@ -50,7 +50,7 @@ func Handle(r Request) (Response, error) {
 	case "usage":
 		return usage(r.Argument, r.Catalog), nil
 	case "rola":
-		return rola(r.InteractionID, r.AuthorID, r.Argument)
+		return rola(r.InteractionID, r.Argument)
 	default:
 		return Response{}, errors.New("unknown text command")
 	}
@@ -110,7 +110,7 @@ func usage(arg string, catalog []Command) Response {
 
 // rola quotes the caller’s message above the result, preserving the context
 // that Discord displayed automatically for replies to prefix commands.
-func rola(id, authorID, message string) (Response, error) {
+func rola(id, message string) (Response, error) {
 	if id == "" || strings.Trim(id, "0123456789") != "" {
 		return Response{}, errors.New("invalid interaction ID")
 	}
@@ -120,11 +120,8 @@ func rola(id, authorID, message string) (Response, error) {
 	}
 	label := [...]string{"Num foi", "Duplos!", "Triplos!", "Quads do deabo!"}[n-1]
 	result := label + " (" + id + ")"
-	if authorID != "" {
-		result = "<@" + authorID + ">, " + result
-	}
 	if message = strings.TrimSpace(message); message != "" {
-		result = "> !rola " + strings.ReplaceAll(message, "\n", "\n> ") + "\n" + result
+		result = "> " + strings.ReplaceAll(message, "\n", "\n> ") + "\n" + result
 	}
 	return Response{Content: result}, nil
 }

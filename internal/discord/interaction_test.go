@@ -125,7 +125,7 @@ func TestInteractionRola(t *testing.T) {
 	if err := new(Handler).Interaction(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
-	api.content("<@13>, Triplos! (1777)")
+	api.content("Triplos! (1777)")
 }
 
 func TestInteractionRolaWithText(t *testing.T) {
@@ -133,7 +133,7 @@ func TestInteractionRolaWithText(t *testing.T) {
 	if err := new(Handler).Interaction(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
-	api.content("> !rola se der triplos\n> @everyone paga a pizza\n<@13>, Triplos! (1777)")
+	api.content("> se der triplos\n> @everyone paga a pizza\nTriplos! (1777)")
 }
 
 func TestInteractionAvatars(t *testing.T) {
@@ -261,7 +261,7 @@ func TestInteractionErrors(t *testing.T) {
 		if err := new(Handler).Interaction(t.Context(), e); !errors.Is(err, failure) {
 			t.Fatalf("expected edit failure, got %v", err)
 		}
-		api.content("<@13>, Duplos! (22)")
+		api.content("Duplos! (22)")
 	})
 	t.Run("command and edit", func(t *testing.T) {
 		e, api, _ := interactionEvent(t, "22", interactionGuild, `{"type":1,"name":"search","options":[{"type":3,"name":"query","value":"test"}]}`)

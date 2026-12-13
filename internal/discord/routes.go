@@ -45,7 +45,6 @@ func (h *Handler) handle(ctx context.Context, r request) (text.Response, error) 
 		case "usage":
 			tr.Argument, err = r.argument("command")
 		case "rola":
-			tr.AuthorID = r.user
 			if _, ok := r.options["texto"]; ok {
 				tr.Argument, err = r.argument("texto")
 			}
