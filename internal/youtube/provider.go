@@ -119,6 +119,21 @@ type metadataTransport struct {
 	base http.RoundTripper
 }
 
+// checkMetadataRedirect limits HTML lookups to three hops between YouTube's
+// desktop and mobile sites. Search and audio use the original client.
+func checkMetadataRedirect(req *http.Request, via []*http.Request) error {
+	u := req.URL
+	if len(via) > 3 || u.Scheme != "https" || u.User != nil {
+		return http.ErrUseLastResponse
+	}
+	switch strings.ToLower(u.Host) {
+	case "www.youtube.com", "m.youtube.com":
+		return nil
+	default:
+		return http.ErrUseLastResponse
+	}
+}
+
 func (m metadataTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := m.ctx.Err(); err != nil {
 		if r.Body != nil {
@@ -129,6 +144,14 @@ func (m metadataTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := m.base.RoundTrip(r.WithContext(m.ctx))
 	if err != nil {
 		return nil, err
+	}
+	// Let net/http validate redirects before reading HTML. A player POST
+	// must never be replayed or converted into a GET.
+	if r.Method == http.MethodGet && resp.Header.Get("Location") != "" {
+		switch resp.StatusCode {
+		case 301, 302, 303, 307, 308:
+			return resp, nil
+		}
 	}
 	defer resp.Body.Close()
 	// The SDK accepts partial responses for downloads. Metadata needs a
@@ -164,6 +187,7 @@ func (p *Provider) video(ctx context.Context, id string) (*yt.Video, yt.Format, 
 	ctx, cancel := context.WithTimeout(ctx, p.client.Timeout)
 	defer cancel()
 	httpClient := *p.client
+	httpClient.CheckRedirect = checkMetadataRedirect
 	httpClient.Transport = metadataTransport{ctx, p.client.Transport}
 	client := yt.Client{HTTPClient: &httpClient}
 	v, err := client.GetVideoContext(ctx, id)
