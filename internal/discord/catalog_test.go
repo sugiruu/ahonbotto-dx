@@ -55,6 +55,7 @@ func TestCatalogSlashJSON(t *testing.T) {
 	times := catalogOptionJSON{Name: "times", Type: 4, MinValue: 1, MaxValue: 100}
 	auto := catalogOptionJSON{Name: "autoplay", Type: 5}
 	want := map[string][]catalogOptionJSON{
+		"rola":   {{Name: "texto", Type: 3, MinLength: 1, MaxLength: 500}},
 		"avatar": {{Name: "user", Type: 6}},
 		"usage":  {str("command")},
 		"play":   {str("query"), times, auto},
