@@ -50,7 +50,7 @@ func Handle(r Request) (Response, error) {
 	case "usage":
 		return usage(r.Argument, r.Catalog), nil
 	case "rola":
-		return rola(r.InteractionID)
+		return rola(r.InteractionID, r.Argument)
 	default:
 		return Response{}, errors.New("unknown text command")
 	}
@@ -108,7 +108,9 @@ func usage(arg string, catalog []Command) Response {
 	return Response{Description: "Comando desconhecido. Use /help para ver a lista de comandos."}
 }
 
-func rola(id string) (Response, error) {
+// rola quotes the caller’s message above the result, preserving the context
+// that Discord displayed automatically for replies to prefix commands.
+func rola(id, message string) (Response, error) {
 	if id == "" || strings.Trim(id, "0123456789") != "" {
 		return Response{}, errors.New("invalid interaction ID")
 	}
@@ -117,5 +119,9 @@ func rola(id string) (Response, error) {
 		n++
 	}
 	label := [...]string{"Num foi", "Duplos!", "Triplos!", "Quads do deabo!"}[n-1]
-	return Response{Content: label + " (" + id + ")"}, nil
+	result := label + " (" + id + ")"
+	if message = strings.TrimSpace(message); message != "" {
+		result = "> " + strings.ReplaceAll(message, "\n", "\n> ") + "\n" + result
+	}
+	return Response{Content: result}, nil
 }

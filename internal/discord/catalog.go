@@ -49,7 +49,9 @@ func catalog() []command {
 	add("avatar", "Show a user's avatar", false, d.ApplicationCommandOptionUser{Name: "user", Description: "Defaults to you"})
 	add("help", "List commands", false)
 	add("usage", "Show how to use a command", false, str("command", "Command name"))
-	add("rola", "Check the final digits of this interaction", false)
+	rollText := str("texto", "Frase que vai aparecer no canal junto com o resultado")
+	rollText.Required = false
+	add("rola", "Tente tirar duplos, triplos ou quads", false, rollText)
 	add("karen", "muu", false)
 	add("markov", "Toggle Markov learning here. Disabling deletes the guild's learned sentences.", false)
 	add("search", "Search YouTube and select a result within two minutes", true, str("query", "Video search"))

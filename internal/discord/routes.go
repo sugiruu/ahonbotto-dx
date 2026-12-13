@@ -41,8 +41,13 @@ func (h *Handler) handle(ctx context.Context, r request) (text.Response, error) 
 	case "about", "avatar", "help", "usage", "rola", "karen":
 		tr := text.Request{Name: r.name, InteractionID: r.id, AvatarURL: r.avatar}
 		var err error
-		if r.name == "usage" {
+		switch r.name {
+		case "usage":
 			tr.Argument, err = r.argument("command")
+		case "rola":
+			if _, ok := r.options["texto"]; ok {
+				tr.Argument, err = r.argument("texto")
+			}
 		}
 		if err != nil {
 			return text.Response{}, err

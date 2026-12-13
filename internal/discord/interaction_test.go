@@ -128,6 +128,14 @@ func TestInteractionRola(t *testing.T) {
 	api.content("Triplos! (1777)")
 }
 
+func TestInteractionRolaWithText(t *testing.T) {
+	e, api, _ := interactionEvent(t, "1777", interactionGuild, `{"type":1,"name":"rola","options":[{"type":3,"name":"texto","value":"se der triplos\n@everyone paga a pizza"}]}`)
+	if err := new(Handler).Interaction(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+	api.content("> se der triplos\n> @everyone paga a pizza\nTriplos! (1777)")
+}
+
 func TestInteractionAvatars(t *testing.T) {
 	hash := "botavatar"
 	botUser := &d.OAuth2User{User: d.User{ID: 14, Avatar: &hash}}
@@ -207,6 +215,7 @@ func checkInvalidInteraction(t *testing.T, e *events.ApplicationCommandInteracti
 
 func TestInteractionInvalidCommand(t *testing.T) {
 	for _, tc := range []struct{ name, data string }{
+		{"blank roll", `{"type":1,"name":"rola","options":[{"type":3,"name":"texto","value":"  "}]}`},
 		{"unknown slash", `{"type":1,"name":"obsolete"}`},
 		{"missing argument", `{"type":1,"name":"usage"}`},
 		{"blank", `{"type":1,"name":"usage","options":[{"type":3,"name":"command","value":"   "}]}`},
