@@ -38,7 +38,7 @@ func Handle(r Request) (Response, error) {
 		return Response{
 			Title:        "Ahonbotto DX",
 			Description:  "Versão " + version + "\nLicença WTFPL",
-			URL:          "https://github.com/skiptirengu/ahonbotto",
+			URL:          "https://github.com/sugiruu/ahonbotto-dx",
 			ThumbnailURL: r.AvatarURL,
 		}, nil
 	case "karen":

@@ -19,7 +19,7 @@ func TestAboutAndKaren(t *testing.T) {
 	if !strings.Contains(about.Description, "Versão dev") {
 		t.Errorf("missing development version in %q", about.Description)
 	}
-	if about.ThumbnailURL != "https://example.org/bot.png" || !strings.Contains(about.Description, "Licença") || !strings.Contains(about.Description, "WTFPL") || about.URL != "https://github.com/skiptirengu/ahonbotto" {
+	if about.ThumbnailURL != "https://example.org/bot.png" || !strings.Contains(about.Description, "Licença") || !strings.Contains(about.Description, "WTFPL") || about.URL != "https://github.com/sugiruu/ahonbotto-dx" {
 		t.Errorf("about = %+v", about)
 	}
 	k := handle(t, Request{Name: "karen"})
