@@ -16,6 +16,9 @@ func handle(t *testing.T, r Request) Response {
 
 func TestAboutAndKaren(t *testing.T) {
 	about := handle(t, Request{Name: "about", AvatarURL: "https://example.org/bot.png"})
+	if !strings.Contains(about.Description, "Versão dev") {
+		t.Errorf("missing development version in %q", about.Description)
+	}
 	if about.ThumbnailURL != "https://example.org/bot.png" || !strings.Contains(about.Description, "Licença") || !strings.Contains(about.Description, "WTFPL") || about.URL != "https://github.com/skiptirengu/ahonbotto" {
 		t.Errorf("about = %+v", about)
 	}

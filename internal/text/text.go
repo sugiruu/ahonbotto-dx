@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// Release builds set version to the packaged tag through the Go linker.
+var version = "dev"
+
 // Command describes an entry in the help and usage catalog.
 type Command struct {
 	Name, Description string
@@ -32,7 +35,12 @@ type Response struct {
 func Handle(r Request) (Response, error) {
 	switch r.Name {
 	case "about":
-		return Response{Title: "Ahonbotto DX", Description: "Licença WTFPL", URL: "https://github.com/skiptirengu/ahonbotto", ThumbnailURL: r.AvatarURL}, nil
+		return Response{
+			Title:        "Ahonbotto DX",
+			Description:  "Versão " + version + "\nLicença WTFPL",
+			URL:          "https://github.com/skiptirengu/ahonbotto",
+			ThumbnailURL: r.AvatarURL,
+		}, nil
 	case "karen":
 		return Response{Title: "muu", ImageURL: "attachment://karen.png", Attachment: "karen.png"}, nil
 	case "avatar":

@@ -33,7 +33,7 @@ export LEGACY REPO SCOPE
 
 .PHONY: migrate install build test race vet check deps verify-assets verify-native
 build: deps
-	go build -trimpath -ldflags '-r $$ORIGIN/../.deps/lib' -o bin/ahonbotto ./cmd/ahonbotto
+	go build -trimpath -ldflags '-r $$ORIGIN/../.deps/lib -X ahonbotto-dx/internal/text.version='"$${VERSION:-dev}" -o bin/ahonbotto ./cmd/ahonbotto
 	go build -trimpath -ldflags '-r $$ORIGIN/../.deps/lib' -o bin/ahonctl ./cmd/ahonctl
 
 migrate: prepare-build-dirs
