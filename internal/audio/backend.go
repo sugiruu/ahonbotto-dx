@@ -56,6 +56,12 @@ func (b *Backend) Disconnect(ctx context.Context, guild string) error {
 // It sends silence while paused and keeps the connection open for the next track.
 // Call [Backend.Disconnect] when the guild queue drains.
 func (b *Backend) Play(ctx context.Context, guild, channel string, track player.Track, paused func() bool) error {
+	return b.PlayStarted(ctx, guild, channel, track, paused, nil)
+}
+
+// PlayStarted implements [player.StartingBackend]. A nil callback disables
+// first-frame reporting.
+func (b *Backend) PlayStarted(ctx context.Context, guild, channel string, track player.Track, paused func() bool, started func()) error {
 	id, err := snowflake.Parse(guild)
 	if err != nil || id == 0 {
 		return errors.New("invalid guild ID")
@@ -105,6 +111,10 @@ func (b *Backend) Play(ctx context.Context, guild, channel string, track player.
 	err = transcode(ctx, input, track.Volume, func(frame []byte) error {
 		if err := s.write(ctx, frame); err != nil {
 			return errors.Join(player.ErrTransport, err)
+		}
+		if started != nil {
+			started()
+			started = nil
 		}
 		return nil
 	})

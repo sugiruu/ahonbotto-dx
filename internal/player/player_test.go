@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -109,7 +110,7 @@ func TestFIFOControls(t *testing.T) {
 		a.start(t, "2", song).end <- errors.New("bad audio")
 		a.start(t, "2", other).end <- nil
 		a.left(t, "1")
-		if p.Playing("1") != (State{}) || p.Autoplay("1", "2") {
+		if !reflect.DeepEqual(p.Playing("1"), State{}) || p.Autoplay("1", "2") {
 			t.Fatal("session not cleared")
 		}
 	})
@@ -285,7 +286,7 @@ func TestFailureLogsAndTransportStop(t *testing.T) {
 		enqueue(t, p, guild, channel, Track{ID: "queued"}, 1, nil)
 		x.end <- fmt.Errorf("secret connection detail: %w", ErrTransport)
 		a.left(t, guild)
-		if len(a.starts) != 0 || p.Playing(guild) != (State{}) {
+		if len(a.starts) != 0 || !reflect.DeepEqual(p.Playing(guild), State{}) {
 			t.Fatal("transport failure should clear repeats, queue and autoplay")
 		}
 
@@ -318,7 +319,7 @@ func TestControlAuthorizesUnderLock(t *testing.T) {
 	enqueue(t, p, "g", "a", Track{ID: "first"}, 2, nil)
 	for _, action := range []Action{Inspect, TogglePause, ToggleAutoplay, Skip, End} {
 		state, err := p.Control("g", func() string { return "b" }, action)
-		if !errors.Is(err, ErrChannel) || state != (State{}) {
+		if !errors.Is(err, ErrChannel) || !reflect.DeepEqual(state, State{}) {
 			t.Fatalf("%s: %+v %v", action, state, err)
 		}
 	}
@@ -343,7 +344,7 @@ func TestControlAuthorizesUnderLock(t *testing.T) {
 	if state.Channel != "a" || p.Playing("g").Current.ID != "second" {
 		t.Fatal("snapshot crossed sessions")
 	}
-	if got, err := p.Control("g", func() string { return "a" }, End); !errors.Is(err, ErrChannel) || got != (State{}) || p.Playing("g").Channel != "b" {
+	if got, err := p.Control("g", func() string { return "a" }, End); !errors.Is(err, ErrChannel) || !reflect.DeepEqual(got, State{}) || p.Playing("g").Channel != "b" {
 		t.Fatalf("stale stop: %+v %v", got, err)
 	}
 }

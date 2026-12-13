@@ -86,7 +86,22 @@ func TestPlayback(t *testing.T) {
 		return resources.FS.Open("audio/jeff.webm")
 	})
 	b := New(&bot.Client{VoiceManager: &manager{conn: c}}, source)
-	if err := b.Play(t.Context(), "1", "2", player.Track{Local: "jeff.webm"}, nil); err != nil {
+	paused := true
+	started := 0
+	err := b.PlayStarted(t.Context(), "1", "2", player.Track{Local: "jeff.webm"}, func() bool {
+		wasPaused := paused
+		paused = false
+		return wasPaused
+	}, func() {
+		started++
+		if len(c.sink.frames) != 2 || !bytes.Equal(c.sink.frames[0], voice.SilenceAudioFrame) {
+			t.Error("expected pause silence followed by first media frame")
+		}
+	})
+	if started != 1 {
+		t.Errorf("started %d times", started)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	frames := c.sink.frames
@@ -99,7 +114,7 @@ func TestPlayback(t *testing.T) {
 		}
 	}
 	c.sink.err = errors.New("write failed")
-	if err := b.Play(t.Context(), "1", "2", player.Track{ID: "abcdefghijk"}, nil); !errors.Is(err, c.sink.err) || !errors.Is(err, player.ErrTransport) {
+	if err := b.PlayStarted(t.Context(), "1", "2", player.Track{ID: "abcdefghijk"}, nil, func() { t.Error("failed write reported playback") }); !errors.Is(err, c.sink.err) || !errors.Is(err, player.ErrTransport) {
 		t.Fatal(err)
 	}
 	if c.joins != 1 || remote != 1 || c.speaking != voice.SpeakingFlagNone {

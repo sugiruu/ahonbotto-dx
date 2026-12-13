@@ -3,6 +3,7 @@ package player
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 // Volume is a linear multiplier. Zero selects unity gain.
 type Track struct {
 	ID, Title, Local string // Local is reserved for trusted embedded filenames.
+	Author           string // YouTube channel name, when available.
 	Duration         time.Duration
 	Volume           int
 }
@@ -30,9 +32,19 @@ type Related interface {
 	Related(context.Context, Track) (Track, error)
 }
 
+// QueueEntry groups the remaining plays from one enqueue request.
+type QueueEntry struct {
+	Track Track
+	Times int
+}
+
 // State is a playback snapshot. Current is nil while looking up a related track
 // or when the guild is idle.
 type State struct {
+	PlayID           uint64       // Advances even when the same video is repeated.
+	SessionID        string       // Opaque and stable until the session ends.
+	Upcoming         []QueueEntry // FIFO, excluding the current play.
+	Loading          bool         // Waiting for the first frame or a related track.
 	Channel          string
 	Current          *Track
 	Queued           int // remaining plays, excluding Current
@@ -40,16 +52,20 @@ type State struct {
 }
 
 type entry struct {
-	track Track
-	times int
+	QueueEntry
+	observe func(Event)
 }
 
 type session struct {
 	State
-	queue      []entry
-	resolving  bool
-	cancel     context.CancelFunc
-	disconnect bool
+	queue        []entry
+	repeating    bool // The first queued entry still belongs to the current request.
+	observe      func(Event)
+	playing      *attempt
+	reportsStart bool
+	resolving    bool
+	cancel       context.CancelFunc
+	disconnect   bool
 }
 
 const (
@@ -109,24 +125,50 @@ func (p *Player) EnqueueFrom(guild, channel string, currentVoice func() string, 
 // Both callbacks run under the player lock and must only read
 // cached state, without I/O or calls back into Player.
 func (p *Player) EnqueueChecked(guild, channel string, currentVoice, currentBot func() string, track Track, times int, autoplay *bool) error {
+	return p.EnqueueObserved(guild, channel, currentVoice, currentBot, track, times, autoplay, nil)
+}
+
+// CanEnqueue checks voice membership before expensive lookups. EnqueueObserved
+// repeats the check atomically when the resolved track is ready.
+func (p *Player) CanEnqueue(guild, channel string, currentVoice, currentBot func() string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.closed && p.sessions[guild].canEnqueue(guild, channel, currentVoice, currentBot)
+}
+
+func (s *session) canEnqueue(guild, channel string, currentVoice, currentBot func() string) bool {
+	if guild == "" || channel == "" || currentVoice == nil || currentVoice() != channel {
+		return false
+	}
+	active := s != nil && s.Channel != ""
+	if active && s.Channel != channel {
+		return false
+	}
+	if currentBot != nil {
+		if bot := currentBot(); bot != channel && (bot != "" || active) {
+			return false
+		}
+	}
+	return true
+}
+
+// EnqueueObserved performs the checks of [Player.EnqueueChecked] and reports
+// each attempted play, including repeats, to observe. A transport failure also
+// reports Failed once per discarded request. Autoplay does not inherit
+// the observer. The guild worker calls observe outside player locks. It may
+// inspect or control playback but must return promptly and must not wait for
+// worker shutdown. Backends without [StartingBackend] omit Started.
+func (p *Player) EnqueueObserved(guild, channel string, currentVoice, currentBot func() string, track Track, times int, autoplay *bool, observe func(Event)) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return ErrClosed
 	}
 	s := p.sessions[guild]
-	if guild == "" || channel == "" || currentVoice == nil || currentVoice() != channel {
+	if !s.canEnqueue(guild, channel, currentVoice, currentBot) {
 		return ErrChannel
 	}
 	active := s != nil && s.Channel != ""
-	if active && s.Channel != channel {
-		return ErrChannel
-	}
-	if currentBot != nil {
-		if bot := currentBot(); bot != channel && (bot != "" || active) {
-			return ErrChannel
-		}
-	}
 	if times == 0 {
 		times = 1
 	}
@@ -146,13 +188,17 @@ func (p *Player) EnqueueChecked(guild, channel string, currentVoice, currentBot 
 		p.sessions[guild] = s
 		p.workers.Go(func() { p.run(guild, s) })
 	}
+	if !active {
+		s.SessionID = rand.Text()
+		_, s.reportsStart = p.backend.(StartingBackend)
+	}
 	s.Channel = channel
 	if track.Local != "" {
 		s.Autoplay = false
 	} else if autoplay != nil {
 		s.Autoplay = *autoplay
 	}
-	s.queue = append(s.queue, entry{track, times})
+	s.queue = append(s.queue, entry{QueueEntry{track, times}, observe})
 	s.Queued += times
 	if s.Current == nil || s.resolving {
 		s.advance(false)
@@ -189,12 +235,18 @@ func (p *Player) Playing(guild string) State {
 	return p.sessions[guild].snapshot()
 }
 
-// snapshot copies the track while the player lock protects the session.
+// snapshot copies the current track and queue under the player lock.
 func (s *session) snapshot() State {
 	if s == nil {
 		return State{}
 	}
 	state := s.State
+	if len(s.queue) > 0 {
+		state.Upcoming = make([]QueueEntry, len(s.queue))
+		for i := range s.queue {
+			state.Upcoming[i] = s.queue[i].QueueEntry
+		}
+	}
 	if s.Current != nil {
 		if s.resolving {
 			state.Current = nil
@@ -210,17 +262,23 @@ func (s *session) snapshot() State {
 type Action string
 
 const (
-	Inspect        Action = "playing"
-	TogglePause    Action = "pause"
-	ToggleAutoplay Action = "autoplay"
-	Skip           Action = "next"
-	End            Action = "stop"
+	Inspect         Action = "playing"
+	TogglePause     Action = "pause"
+	SetPaused       Action = "set-paused"
+	SetPlaying      Action = "set-playing"
+	EnableAutoplay  Action = "enable-autoplay"
+	DisableAutoplay Action = "disable-autoplay"
+	ToggleAutoplay  Action = "autoplay"
+	Skip            Action = "next"
+	End             Action = "stop"
 )
 
 var (
 	// ErrIdle indicates that the guild has no active playback session.
 	ErrIdle = errors.New("no active playback")
-	// ErrPause indicates that a clip or pending lookup cannot be paused.
+	// ErrAutoplay indicates a local clip has no related tracks.
+	ErrAutoplay = errors.New("local clips have no related tracks")
+	// ErrPause indicates a clip or loading track cannot be paused.
 	ErrPause = errors.New("cannot pause current playback")
 )
 
@@ -228,25 +286,45 @@ var (
 // under one lock. Errors never include playback state. currentVoice must
 // read only a local cache and must not call back into Player.
 func (p *Player) Control(guild string, currentVoice func() string, action Action) (State, error) {
+	return p.control(guild, currentVoice, nil, 0, action)
+}
+
+// ControlSession applies [Player.Control] only to the specified active session.
+// A stale session returns [ErrIdle]. A stale track action refreshes the
+// snapshot without changing the new track.
+func (p *Player) ControlSession(guild string, currentVoice func() string, sessionID string, playID uint64, action Action) (State, error) {
+	return p.control(guild, currentVoice, &sessionID, playID, action)
+}
+
+func (p *Player) control(guild string, currentVoice func() string, sessionID *string, playID uint64, action Action) (State, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.sessions[guild]
-	if s == nil || s.Channel == "" {
+	if s == nil || s.Channel == "" || (sessionID != nil && *sessionID != s.SessionID) {
 		return State{}, ErrIdle
 	}
 	if currentVoice == nil || currentVoice() != s.Channel {
 		return State{}, ErrChannel
 	}
+	if sessionID != nil && playID != s.PlayID {
+		switch action {
+		case Skip, SetPaused, SetPlaying, TogglePause:
+			return s.snapshot(), nil
+		}
+	}
 	switch action {
 	case Inspect:
-	case TogglePause:
-		if s.resolving || s.Current.Local != "" {
+	case TogglePause, SetPaused, SetPlaying:
+		if s.Loading || s.resolving || s.Current.Local != "" {
 			return State{}, ErrPause
 		}
-		s.Paused = !s.Paused
-	case ToggleAutoplay:
-		s.Autoplay = !s.Autoplay
-		if s.resolving {
+		s.Paused = action == SetPaused || action == TogglePause && !s.Paused
+	case ToggleAutoplay, EnableAutoplay, DisableAutoplay:
+		if s.Current.Local != "" {
+			return State{}, ErrAutoplay
+		}
+		s.Autoplay = action == EnableAutoplay || action == ToggleAutoplay && !s.Autoplay
+		if s.resolving && !s.Autoplay {
 			s.stop()
 		}
 	case Skip:
@@ -278,6 +356,9 @@ func (p *Player) Next(guild, channel string) bool { return p.apply(guild, channe
 func (p *Player) Stop(guild, channel string) bool { return p.apply(guild, channel, End) }
 
 func (s *session) stop() {
+	if s.playing != nil {
+		s.playing.end = Terminated
+	}
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -289,22 +370,32 @@ func (s *session) advance(allowRelated bool) {
 		s.cancel()
 		s.cancel = nil
 	}
+	s.PlayID++
 	s.Paused = false
-	if s.Queued == 0 {
-		if allowRelated && s.Autoplay && s.Current.Local == "" {
-			s.resolving = true
-			return
-		}
+	if s.Queued == 0 && (!allowRelated || !s.Autoplay || s.Current.Local != "") {
 		s.stop()
+		return
+	}
+	if s.playing != nil {
+		s.playing.end = Advanced
+		s.playing = nil
+	}
+	s.observe = nil
+	s.Loading = s.reportsStart
+	if s.Queued == 0 {
+		s.resolving = true
+		s.Loading = true
 		return
 	}
 	s.resolving = false
 	head := &s.queue[0]
-	track := head.track
+	track := head.Track
+	s.observe = head.observe
 	s.Current = &track
 	s.Queued--
-	head.times--
-	if head.times == 0 {
+	head.Times--
+	s.repeating = head.Times > 0
+	if head.Times == 0 {
 		s.queue[0] = entry{}
 		s.queue = s.queue[1:]
 	}
@@ -337,6 +428,11 @@ func (p *Player) run(guild string, s *session) {
 		ctx, cancel := context.WithCancel(context.Background())
 		s.cancel = cancel
 		current, channel, resolving := s.Current, s.Channel, s.resolving
+		var a *attempt
+		if !resolving {
+			a = &attempt{observe: s.observe, id: s.SessionID, track: current}
+			s.playing = a
+		}
 		p.mu.Unlock()
 
 		var next Track
@@ -344,11 +440,7 @@ func (p *Player) run(guild string, s *session) {
 		if resolving {
 			next, err = p.related.Related(ctx, *current)
 		} else {
-			err = p.backend.Play(ctx, guild, channel, *current, func() bool {
-				p.mu.Lock()
-				defer p.mu.Unlock()
-				return s.Current == current && s.Paused
-			})
+			err = p.play(ctx, guild, channel, s, a)
 		}
 		// Backend errors may include credentials or media URLs. Log only
 		// the type and classification, outside the shared player lock.
@@ -362,24 +454,45 @@ func (p *Player) run(guild string, s *session) {
 			}
 		}
 		p.mu.Lock()
-		if ctx.Err() != nil { // A command already advanced the session.
+		if !resolving {
+			var discarded []entry
+			// A concurrent control may already have recorded the outcome.
+			if ctx.Err() != nil {
+				err = nil
+			} else if transport {
+				discarded = s.queue
+				if s.repeating {
+					discarded = discarded[1:]
+				}
+				s.stop()
+			} else {
+				s.advance(err == nil && p.related != nil)
+			}
+			p.mu.Unlock()
+			if err != nil {
+				a.emit(Failed, err)
+			}
+			a.emit(a.end, nil)
+			for _, pending := range discarded {
+				if pending.observe != nil {
+					pending.observe(Event{Kind: Failed, SessionID: a.id, Track: pending.Track, Err: ErrTransport})
+				}
+			}
+			p.mu.Lock()
+			continue
+		}
+		if ctx.Err() != nil {
 			continue
 		}
 		cancel()
 		s.cancel = nil
-		if transport {
-			s.stop()
-			continue
-		}
-		if !resolving {
-			s.advance(err == nil && p.related != nil)
-			continue
-		}
 		if err != nil || next.ID == "" || next.Local != "" {
 			s.stop()
 			continue
 		}
+		s.PlayID++
 		s.Current = &next
+		s.Loading = s.reportsStart
 		s.resolving = false
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 	"testing/synctest"
 )
@@ -30,7 +31,7 @@ func TestVoiceMoveRebindsControlsAndNextPlay(t *testing.T) {
 		y := a.start(t, "b", song)
 		enqueue(t, p, "g", "b", song, 3, nil)
 		p.VoiceUpdate("g", "b", "")
-		if y.ctx.Err() == nil || p.Playing("g") != (State{}) {
+		if y.ctx.Err() == nil || !reflect.DeepEqual(p.Playing("g"), State{}) {
 			t.Fatal("disconnect did not cancel and clear")
 		}
 		a.left(t, "g")
@@ -58,7 +59,7 @@ func TestVoiceDisconnectDuringLookup(t *testing.T) {
 			t.Fatal("lookup survived disconnect")
 		}
 		a.left(t, "g")
-		if len(a.starts) != 0 || p.Playing("g") != (State{}) {
+		if len(a.starts) != 0 || !reflect.DeepEqual(p.Playing("g"), State{}) {
 			t.Fatal("lookup revived playback")
 		}
 	})
@@ -109,7 +110,7 @@ func TestEnqueueCheckedBotCache(t *testing.T) {
 	add := func() error {
 		return p.EnqueueChecked("g", "a", func() string { return "a" }, check, Track{ID: "x"}, 1, nil)
 	}
-	if err := add(); !errors.Is(err, ErrChannel) || p.Playing("g") != (State{}) {
+	if err := add(); !errors.Is(err, ErrChannel) || !reflect.DeepEqual(p.Playing("g"), State{}) {
 		t.Fatalf("foreign bot: %v", err)
 	}
 	bot = ""
@@ -134,7 +135,7 @@ func TestEnqueueCheckedBotCache(t *testing.T) {
 func TestQueueCapacityCountsWaitingRepeats(t *testing.T) {
 	p, _ := setup(t, nil)
 	song := Track{ID: "song"}
-	if err := p.Enqueue("g", "a", song, 102, nil); !errors.Is(err, ErrCapacity) || p.Playing("g") != (State{}) {
+	if err := p.Enqueue("g", "a", song, 102, nil); !errors.Is(err, ErrCapacity) || !reflect.DeepEqual(p.Playing("g"), State{}) {
 		t.Fatalf("oversized first enqueue: %v", err)
 	}
 	enqueue(t, p, "g", "a", song, 100, new(true))
